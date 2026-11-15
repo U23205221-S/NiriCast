@@ -47,6 +47,7 @@ func TestBuildPipelineSpec(t *testing.T) {
 		name         string
 		cfg          stream.Config
 		wantContains []string
+		wantAbsent   []string
 		wantErr      bool
 	}{
 		{
@@ -58,12 +59,16 @@ func TestBuildPipelineSpec(t *testing.T) {
 			},
 			wantContains: []string{
 				"pipewiresrc path=42",
-				"video/x-raw(memory:DMABuf)",
+				"queue leaky=downstream",
+				"vapostproc ! video/x-raw(memory:VAMemory),format=NV12",
 				"vah264enc",
 				"b-frames=0",
-				"framerate=60/1",
 				"profile=constrained-baseline",
 				"aggregate-mode=zero-latency",
+			},
+			wantAbsent: []string{
+				"memory:DMABuf",
+				"framerate=",
 			},
 		},
 		{
@@ -105,6 +110,11 @@ func TestBuildPipelineSpec(t *testing.T) {
 			for _, sub := range tt.wantContains {
 				if !strings.Contains(spec, sub) {
 					t.Errorf("BuildPipelineSpec() = %q, missing %q", spec, sub)
+				}
+			}
+			for _, sub := range tt.wantAbsent {
+				if strings.Contains(spec, sub) {
+					t.Errorf("BuildPipelineSpec() = %q, must not contain %q (rigid caps break PipeWire negotiation)", spec, sub)
 				}
 			}
 		})

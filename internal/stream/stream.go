@@ -98,29 +98,33 @@ func BuildPipelineSpec(cfg Config) (string, error) {
 		h264Profile = "main"
 	}
 
+	// No rigid caps after pipewiresrc: Niri offers variable framerate and DRM format modifiers,
+	// and a fixed DMABuf/framerate filter makes negotiation fail with "not-negotiated".
+	// vapostproc accepts DMABuf and system memory, then hands VAMemory to the encoder.
+	const srcQueue = "queue leaky=downstream max-size-buffers=2 max-size-bytes=0 max-size-time=0"
+
 	var videoChain string
 	switch encoder {
 	case EncoderVAAPI:
+		targetUsage := 7
+		keyInt := 60
 		if profile == ProfileCinema {
-			videoChain = fmt.Sprintf(
-				"%s ! video/x-raw(memory:DMABuf),framerate=[30/1,60/1] ! vapostproc ! vah264enc rate-control=cbr bitrate=%d key-int-max=120 b-frames=0 num-slices=4 target-usage=4",
-				src, bitrate,
-			)
-		} else {
-			videoChain = fmt.Sprintf(
-				"%s ! video/x-raw(memory:DMABuf),framerate=60/1 ! vapostproc ! vah264enc rate-control=cbr bitrate=%d key-int-max=60 b-frames=0 num-slices=4 target-usage=7",
-				src, bitrate,
-			)
+			targetUsage = 4
+			keyInt = 120
 		}
+		videoChain = fmt.Sprintf(
+			"%s ! %s ! vapostproc ! video/x-raw(memory:VAMemory),format=NV12 ! vah264enc rate-control=cbr bitrate=%d key-int-max=%d b-frames=0 num-slices=4 target-usage=%d",
+			src, srcQueue, bitrate, keyInt, targetUsage,
+		)
 	case EncoderNVENC:
 		videoChain = fmt.Sprintf(
-			"%s ! videoconvert ! nvh264enc rc-mode=cbr bitrate=%d zerolatency=true gop-size=60 bframes=0 preset=low-latency-hq",
-			src, bitrate,
+			"%s ! %s ! videoconvert ! nvh264enc rc-mode=cbr bitrate=%d zerolatency=true gop-size=60 bframes=0 preset=low-latency-hq",
+			src, srcQueue, bitrate,
 		)
 	default:
 		videoChain = fmt.Sprintf(
-			"%s ! videoconvert ! x264enc tune=zerolatency speed-preset=ultrafast bitrate=%d key-int-max=60 bframes=0 sliced-threads=true",
-			src, bitrate,
+			"%s ! %s ! videoconvert ! x264enc tune=zerolatency speed-preset=ultrafast bitrate=%d key-int-max=60 bframes=0 sliced-threads=true",
+			src, srcQueue, bitrate,
 		)
 	}
 

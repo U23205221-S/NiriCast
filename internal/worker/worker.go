@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
 	"os/exec"
 	"sync"
 	"time"
@@ -175,6 +176,7 @@ func (s *Supervisor) superviseLoop(ctx context.Context, firstStart chan<- error)
 		}
 
 		cmd := exec.CommandContext(ctx, "python3", "-u", "-c", script)
+		cmd.Stderr = os.Stderr
 		stdin, err := cmd.StdinPipe()
 		if err != nil {
 			if first {
