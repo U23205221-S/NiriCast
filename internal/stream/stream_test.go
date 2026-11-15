@@ -128,6 +128,28 @@ func TestBuildPipelineSpec(t *testing.T) {
 	}
 }
 
+func TestEffectiveFPSAndBitrate(t *testing.T) {
+	t.Run("defaults to 60 fps and 12000 kbps for gaming", func(t *testing.T) {
+		cfg := stream.Config{Profile: stream.ProfileGaming}
+		if cfg.EffectiveFPS() != 60 {
+			t.Fatalf("EffectiveFPS() = %d, want 60", cfg.EffectiveFPS())
+		}
+		if cfg.EffectiveBitrateKbps() != 12000 {
+			t.Fatalf("EffectiveBitrateKbps() = %d, want 12000", cfg.EffectiveBitrateKbps())
+		}
+	})
+
+	t.Run("30 fps gaming lowers default bitrate to 8000 kbps for 30 Hz TVs", func(t *testing.T) {
+		cfg := stream.Config{Profile: stream.ProfileGaming, FPS: 30}
+		if cfg.EffectiveFPS() != 30 {
+			t.Fatalf("EffectiveFPS() = %d, want 30", cfg.EffectiveFPS())
+		}
+		if cfg.EffectiveBitrateKbps() != 8000 {
+			t.Fatalf("EffectiveBitrateKbps() = %d, want 8000", cfg.EffectiveBitrateKbps())
+		}
+	})
+}
+
 func TestInjectSDPBitrate(t *testing.T) {
 	rawSDP := strings.Join([]string{
 		"v=0",

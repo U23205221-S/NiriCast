@@ -17,15 +17,18 @@ type Options struct {
 	ViewerHTML      []byte
 	Encoder         stream.EncoderType
 	Profile         stream.Profile
+	FPS             int
 	Niri            *niri.Controller
 	Worker          *worker.Supervisor
 	OnProfileChange func(stream.Profile) error
+	OnFPSChange     func(int) error
 }
 
 // StatusResponse is returned by GET /api/status.
 type StatusResponse struct {
 	Encoder     string `json:"encoder"`
 	Profile     string `json:"profile"`
+	FPS         int    `json:"fps"`
 	BitrateKbps int    `json:"bitrate_kbps"`
 	PortalReady bool   `json:"portal_ready"`
 	NodeID      uint32 `json:"node_id,omitempty"`
@@ -40,6 +43,7 @@ type Server struct {
 	peerSeq         atomic.Uint64
 	peers           map[string]*WSConn
 	onProfileChange func(stream.Profile) error
+	onFPSChange     func(int) error
 }
 
 // New constructs a Server and wires worker events to connected WebSocket peers.
@@ -50,10 +54,14 @@ func New(opts Options) *Server {
 	if opts.Encoder == "" {
 		opts.Encoder = stream.EncoderVAAPI
 	}
+	if opts.FPS != 30 {
+		opts.FPS = 60
+	}
 	s := &Server{
 		opts:            opts,
 		peers:           make(map[string]*WSConn),
 		onProfileChange: opts.OnProfileChange,
+		onFPSChange:     opts.OnFPSChange,
 	}
 	if opts.Worker != nil {
 		opts.Worker.OnEvent(s.handleWorkerEvent)
@@ -68,6 +76,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/ws", s.handleWS)
 	mux.HandleFunc("/api/status", s.handleStatus)
 	mux.HandleFunc("/api/profile", s.handleProfile)
+	mux.HandleFunc("/api/fps", s.handleFPS)
 	mux.HandleFunc("/api/niri", s.handleNiri)
 	return mux
 }
@@ -86,15 +95,17 @@ func (s *Server) handleStatus(w http.ResponseWriter, _ *http.Request) {
 	s.mu.Lock()
 	profile := s.opts.Profile
 	encoder := s.opts.Encoder
+	fps := s.opts.FPS
 	ready := s.portalReady
 	nodeID := s.nodeID
 	s.mu.Unlock()
 
-	cfg := stream.Config{Profile: profile}
+	cfg := stream.Config{Profile: profile, FPS: fps}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(StatusResponse{
 		Encoder:     string(encoder),
 		Profile:     string(profile),
+		FPS:         cfg.EffectiveFPS(),
 		BitrateKbps: cfg.EffectiveBitrateKbps(),
 		PortalReady: ready,
 		NodeID:      nodeID,
@@ -135,6 +146,41 @@ func (s *Server) handleProfile(w http.ResponseWriter, r *http.Request) {
 
 	if cb != nil {
 		if err := cb(next); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+	}
+
+	s.handleStatus(w, r)
+}
+
+func (s *Server) handleFPS(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		FPS int `json:"fps"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "invalid json", http.StatusBadRequest)
+		return
+	}
+	if req.FPS != 30 && req.FPS != 60 {
+		http.Error(w, "unsupported fps (use 30 or 60)", http.StatusBadRequest)
+		return
+	}
+
+	s.mu.Lock()
+	s.opts.FPS = req.FPS
+	if s.opts.Worker != nil {
+		s.opts.Worker.SetFPS(req.FPS)
+	}
+	cb := s.onFPSChange
+	s.mu.Unlock()
+
+	if cb != nil {
+		if err := cb(req.FPS); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}

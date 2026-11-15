@@ -22,6 +22,7 @@ var defaultWorkerScript string
 type Config struct {
 	Profile      stream.Profile
 	Encoder      stream.EncoderType
+	FPS          int
 	BitrateKbps  int
 	EnableAudio  bool
 	TokenFile    string
@@ -33,6 +34,7 @@ type Command struct {
 	Type          string `json:"type"`
 	PeerID        string `json:"peer_id,omitempty"`
 	PipelineSpec  string `json:"pipeline_spec,omitempty"`
+	FPS           int    `json:"fps,omitempty"`
 	SDP           string `json:"sdp,omitempty"`
 	Candidate     string `json:"candidate,omitempty"`
 	SDPMLineIndex int    `json:"sdpMLineIndex,omitempty"`
@@ -85,6 +87,13 @@ func (s *Supervisor) SetProfile(profile stream.Profile) {
 	defer s.mu.Unlock()
 	s.cfg.Profile = profile
 	s.cfg.EnableAudio = (profile == stream.ProfileCinema)
+}
+
+// SetFPS updates the target framerate (30 or 60) for new or reconnected offers.
+func (s *Supervisor) SetFPS(fps int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.cfg.FPS = fps
 }
 
 // Profile returns the currently active streaming profile.
@@ -141,18 +150,21 @@ func (s *Supervisor) Send(cmd Command) error {
 	}
 
 	if cmd.Type == "create_offer" && cmd.PipelineSpec == "" && nodeID > 0 {
-		spec, err := stream.BuildPipelineSpec(stream.Config{
+		stCfg := stream.Config{
 			NodeID:      nodeID,
 			PipeWireFD:  pwFD,
 			Profile:     cfg.Profile,
 			Encoder:     cfg.Encoder,
+			FPS:         cfg.FPS,
 			BitrateKbps: cfg.BitrateKbps,
 			EnableAudio: cfg.EnableAudio,
-		})
+		}
+		spec, err := stream.BuildPipelineSpec(stCfg)
 		if err != nil {
 			return err
 		}
 		cmd.PipelineSpec = spec
+		cmd.FPS = stCfg.EffectiveFPS()
 	}
 
 	data, err := json.Marshal(cmd)
@@ -241,6 +253,7 @@ func (s *Supervisor) handleEvent(ev Event) {
 	if ev.Type == "offer" && ev.SDP != "" {
 		stCfg := stream.Config{
 			Profile:     s.cfg.Profile,
+			FPS:         s.cfg.FPS,
 			BitrateKbps: s.cfg.BitrateKbps,
 		}
 		ev.SDP = stream.InjectSDPBitrate(ev.SDP, "video", stCfg.EffectiveBitrateKbps())

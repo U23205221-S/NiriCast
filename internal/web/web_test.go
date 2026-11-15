@@ -25,6 +25,7 @@ func TestViewerHTML(t *testing.T) {
 		{"empty state", `data-state="waiting"`},
 		{"visible keyboard focus style", ":focus-visible"},
 		{"zero playout delay hint to prevent buffer buildup", "playoutDelayHint"},
+		{"manual 30/60 fps selector endpoint", "/api/fps"},
 	}
 	for _, tt := range required {
 		t.Run(tt.name, func(t *testing.T) {

@@ -24,7 +24,8 @@ Switch profiles from the buttons on the TV page or start with `--profile cinema`
 | Flag | Default | Meaning |
 |------|---------|---------|
 | `--port` | `3131` | HTTP port for the TV browser |
-| `--profile` | `gaming` | Initial profile |
+| `--profile` | `gaming` | Initial profile (`gaming` or `cinema`) |
+| `--fps` | `60` | Target framerate (`30` for 30 Hz TVs or `60` for 60 Hz TVs) |
 | `--encoder` | `auto` | `vah264enc`, `nvh264enc` or `x264enc` |
 | `--bitrate` | `0` | Video bitrate in kbps, `0` uses the profile default |
 

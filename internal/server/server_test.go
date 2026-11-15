@@ -22,13 +22,19 @@ func TestServerStatusAndControlEndpoints(t *testing.T) {
 	})
 
 	var activeProfile = stream.ProfileGaming
+	var activeFPS = 60
 	srv := server.New(server.Options{
 		ViewerHTML: []byte("<!doctype html><html><body>NiriCast Viewer</body></html>"),
 		Encoder:    stream.EncoderVAAPI,
 		Profile:    activeProfile,
+		FPS:        activeFPS,
 		Niri:       niriCtrl,
 		OnProfileChange: func(p stream.Profile) error {
 			activeProfile = p
+			return nil
+		},
+		OnFPSChange: func(fps int) error {
+			activeFPS = fps
 			return nil
 		},
 	})
@@ -75,6 +81,21 @@ func TestServerStatusAndControlEndpoints(t *testing.T) {
 		}
 		if activeProfile != stream.ProfileCinema {
 			t.Fatalf("activeProfile = %q, want %q", activeProfile, stream.ProfileCinema)
+		}
+	})
+
+	t.Run("POST /api/fps switches between 30 and 60 fps", func(t *testing.T) {
+		body := bytes.NewBufferString(`{"fps":30}`)
+		resp, err := http.Post(ts.URL+"/api/fps", "application/json", body)
+		if err != nil {
+			t.Fatalf("POST /api/fps error = %v", err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("status = %d, want 200", resp.StatusCode)
+		}
+		if activeFPS != 30 {
+			t.Fatalf("activeFPS = %d, want 30", activeFPS)
 		}
 	})
 

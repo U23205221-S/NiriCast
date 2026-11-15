@@ -42,8 +42,10 @@
 <div id="meta" aria-live="polite"></div>
 
 <nav id="bar" aria-label="Stream controls">
-  <button id="btn-gaming" type="button" aria-pressed="true">Gaming 60 fps</button>
+  <button id="btn-gaming" type="button" aria-pressed="true">Gaming</button>
   <button id="btn-cinema" type="button" aria-pressed="false">Cinema 4K</button>
+  <button id="btn-fps30" type="button" aria-pressed="false">30 fps</button>
+  <button id="btn-fps60" type="button" aria-pressed="true">60 fps</button>
   <button id="btn-full" type="button">Fullscreen</button>
 </nav>
 
@@ -58,6 +60,8 @@
   var bar = document.getElementById("bar");
   var btnGaming = document.getElementById("btn-gaming");
   var btnCinema = document.getElementById("btn-cinema");
+  var btnFps30 = document.getElementById("btn-fps30");
+  var btnFps60 = document.getElementById("btn-fps60");
   var btnFull = document.getElementById("btn-full");
 
   var ws = null;
@@ -120,12 +124,17 @@
       .catch(function (err) { scheduleRetry("Negotiation failed: " + err.message + "."); });
   }
 
+  function applyStatus(st) {
+    var fps = st.fps || 60;
+    btnGaming.setAttribute("aria-pressed", String(st.profile === "gaming"));
+    btnCinema.setAttribute("aria-pressed", String(st.profile === "cinema"));
+    btnFps30.setAttribute("aria-pressed", String(fps === 30));
+    btnFps60.setAttribute("aria-pressed", String(fps === 60));
+    meta.textContent = st.profile + " " + fps + "fps " + Math.round(st.bitrate_kbps / 1000) + " Mbps " + st.encoder;
+  }
+
   function refreshStatus() {
-    fetch("/api/status").then(function (r) { return r.json(); }).then(function (st) {
-      btnGaming.setAttribute("aria-pressed", String(st.profile === "gaming"));
-      btnCinema.setAttribute("aria-pressed", String(st.profile === "cinema"));
-      meta.textContent = st.profile + " " + Math.round(st.bitrate_kbps / 1000) + " Mbps " + st.encoder;
-    }).catch(function () {});
+    fetch("/api/status").then(function (r) { return r.json(); }).then(applyStatus).catch(function () {});
   }
 
   function connect() {
@@ -171,12 +180,20 @@
     fetch("/api/profile", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ profile: name }) })
       .then(function (r) { if (!r.ok) { throw new Error("HTTP " + r.status); } return r.json(); })
       .then(function (st) {
-        btnGaming.setAttribute("aria-pressed", String(st.profile === "gaming"));
-        btnCinema.setAttribute("aria-pressed", String(st.profile === "cinema"));
-        meta.textContent = st.profile + " " + Math.round(st.bitrate_kbps / 1000) + " Mbps " + st.encoder;
+        applyStatus(st);
         send({ type: "create_offer" });
       })
       .catch(function (err) { setState("error", "Profile change failed", err.message + "."); });
+  }
+
+  function setFPS(fps) {
+    fetch("/api/fps", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ fps: fps }) })
+      .then(function (r) { if (!r.ok) { throw new Error("HTTP " + r.status); } return r.json(); })
+      .then(function (st) {
+        applyStatus(st);
+        send({ type: "create_offer" });
+      })
+      .catch(function (err) { setState("error", "FPS change failed", err.message + "."); });
   }
 
   // A paused video after leaving fullscreen is resumed, as Smart TV browsers often stop playback there.
@@ -199,13 +216,11 @@
 
   btnGaming.addEventListener("click", function () { setProfile("gaming"); });
   btnCinema.addEventListener("click", function () { setProfile("cinema"); });
+  btnFps30.addEventListener("click", function () { setFPS(30); });
+  btnFps60.addEventListener("click", function () { setFPS(60); });
   btnFull.addEventListener("click", function () { if (isFull()) { exitFull(); } else { requestFull(); } });
 
-  fetch("/api/status").then(function (r) { return r.json(); }).then(function (st) {
-    btnGaming.setAttribute("aria-pressed", String(st.profile === "gaming"));
-    btnCinema.setAttribute("aria-pressed", String(st.profile === "cinema"));
-    meta.textContent = st.profile + " " + Math.round(st.bitrate_kbps / 1000) + " Mbps " + st.encoder;
-  }).catch(function () {});
+  refreshStatus();
 
   btnGaming.focus();
   wake();

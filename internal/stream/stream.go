@@ -27,8 +27,10 @@ const (
 )
 
 const (
-	DefaultGamingBitrateKbps = 12000
-	DefaultCinemaBitrateKbps = 25000
+	DefaultGamingBitrateKbps   = 12000
+	DefaultGaming30BitrateKbps = 8000
+	DefaultCinemaBitrateKbps   = 25000
+	DefaultCinema30BitrateKbps = 18000
 )
 
 // Config holds parameters used to construct the GStreamer WebRTC pipeline.
@@ -37,6 +39,7 @@ type Config struct {
 	PipeWireFD  int
 	Profile     Profile
 	Encoder     EncoderType
+	FPS         int
 	BitrateKbps int
 	EnableAudio bool
 }
@@ -61,13 +64,27 @@ func DefaultPluginProbe(plugin string) bool {
 	return cmd.Run() == nil
 }
 
-// EffectiveBitrateKbps returns the configured bitrate or the profile default.
+// EffectiveFPS returns 30 when 30 fps is requested, or 60 by default.
+func (c Config) EffectiveFPS() int {
+	if c.FPS == 30 {
+		return 30
+	}
+	return 60
+}
+
+// EffectiveBitrateKbps returns the configured bitrate or the profile/FPS default.
 func (c Config) EffectiveBitrateKbps() int {
 	if c.BitrateKbps > 0 {
 		return c.BitrateKbps
 	}
 	if c.Profile == ProfileCinema {
+		if c.EffectiveFPS() == 30 {
+			return DefaultCinema30BitrateKbps
+		}
 		return DefaultCinemaBitrateKbps
+	}
+	if c.EffectiveFPS() == 30 {
+		return DefaultGaming30BitrateKbps
 	}
 	return DefaultGamingBitrateKbps
 }

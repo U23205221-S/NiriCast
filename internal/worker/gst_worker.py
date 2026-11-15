@@ -180,9 +180,10 @@ class PortalScreenCast:
 
 
 class WebRTCSession:
-    def __init__(self, peer_id, pipeline_spec):
+    def __init__(self, peer_id, pipeline_spec, fps=60):
         self.peer_id = peer_id
         self._last_dts = -1
+        self._min_interval_ns = 32_500_000 if int(fps or 60) == 30 else 15_500_000
         # Duplicate fd= so setting the pipeline to NULL never closes the portal's master PipeWire FD.
         def _dup_match(match):
             orig_fd = int(match.group(1))
@@ -209,7 +210,7 @@ class WebRTCSession:
         # pipewiresrc sets identical PTS from PipeWire chunk headers while do-timestamp=true
         # updates DTS; copy DTS to PTS so vah264enc and h264parse emit valid PTS on all P-frames.
         if buf.dts != Gst.CLOCK_TIME_NONE:
-            if self._last_dts >= 0 and (buf.dts - self._last_dts) < 15_500_000:
+            if self._last_dts >= 0 and (buf.dts - self._last_dts) < self._min_interval_ns:
                 return Gst.PadProbeReturn.DROP
             self._last_dts = buf.dts
             buf.pts = buf.dts
@@ -298,8 +299,9 @@ def main():
                 old_sess.stop()
                 del peers[old_id]
             spec = cmd.get("pipeline_spec")
+            fps = cmd.get("fps", 60)
             try:
-                sess = WebRTCSession(peer_id, spec)
+                sess = WebRTCSession(peer_id, spec, fps=fps)
                 peers[peer_id] = sess
                 sess.start()
             except Exception as exc:
