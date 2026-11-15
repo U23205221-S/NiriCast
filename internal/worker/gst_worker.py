@@ -2,6 +2,7 @@
 import json
 import os
 import random
+import re
 import sys
 import gi
 
@@ -181,13 +182,38 @@ class PortalScreenCast:
 class WebRTCSession:
     def __init__(self, peer_id, pipeline_spec):
         self.peer_id = peer_id
-        self.pipeline = Gst.parse_launch(pipeline_spec)
+        self._last_dts = -1
+        # Duplicate fd= so setting the pipeline to NULL never closes the portal's master PipeWire FD.
+        def _dup_match(match):
+            orig_fd = int(match.group(1))
+            return f"fd={os.dup(orig_fd)}"
+
+        safe_spec = re.sub(r"\bfd=(\d+)\b", _dup_match, pipeline_spec)
+        self.pipeline = Gst.parse_launch(safe_spec)
+        pwsrc = self.pipeline.get_by_name("pwsrc")
+        if pwsrc is not None:
+            pwsrc.get_static_pad("src").add_probe(
+                Gst.PadProbeType.BUFFER, self._fix_pts_and_pace
+            )
         self.webrtc = self.pipeline.get_by_name("sendrecv")
         self.webrtc.connect("on-negotiation-needed", self._on_negotiation_needed)
         self.webrtc.connect("on-ice-candidate", self._on_ice_candidate)
         bus = self.pipeline.get_bus()
         bus.add_signal_watch()
         bus.connect("message::error", self._on_bus_error)
+
+    def _fix_pts_and_pace(self, _pad, info):
+        buf = info.get_buffer()
+        if buf is None:
+            return Gst.PadProbeReturn.OK
+        # pipewiresrc sets identical PTS from PipeWire chunk headers while do-timestamp=true
+        # updates DTS; copy DTS to PTS so vah264enc and h264parse emit valid PTS on all P-frames.
+        if buf.dts != Gst.CLOCK_TIME_NONE:
+            if self._last_dts >= 0 and (buf.dts - self._last_dts) < 15_500_000:
+                return Gst.PadProbeReturn.DROP
+            self._last_dts = buf.dts
+            buf.pts = buf.dts
+        return Gst.PadProbeReturn.OK
 
     def start(self):
         self.pipeline.set_state(Gst.State.PLAYING)

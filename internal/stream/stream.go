@@ -27,8 +27,8 @@ const (
 )
 
 const (
-	DefaultGamingBitrateKbps = 25000
-	DefaultCinemaBitrateKbps = 55000
+	DefaultGamingBitrateKbps = 12000
+	DefaultCinemaBitrateKbps = 25000
 )
 
 // Config holds parameters used to construct the GStreamer WebRTC pipeline.
@@ -88,9 +88,9 @@ func BuildPipelineSpec(cfg Config) (string, error) {
 	}
 	bitrate := cfg.EffectiveBitrateKbps()
 
-	src := fmt.Sprintf("pipewiresrc path=%d do-timestamp=true keepalive-time=1000 resend-last=true", cfg.NodeID)
+	src := fmt.Sprintf("pipewiresrc name=pwsrc path=%d do-timestamp=true keepalive-time=16 resend-last=true", cfg.NodeID)
 	if cfg.PipeWireFD > 0 {
-		src = fmt.Sprintf("pipewiresrc fd=%d path=%d do-timestamp=true keepalive-time=1000 resend-last=true", cfg.PipeWireFD, cfg.NodeID)
+		src = fmt.Sprintf("pipewiresrc name=pwsrc fd=%d path=%d do-timestamp=true keepalive-time=16 resend-last=true", cfg.PipeWireFD, cfg.NodeID)
 	}
 
 	h264Profile := "constrained-baseline"
@@ -110,10 +110,10 @@ func BuildPipelineSpec(cfg Config) (string, error) {
 	switch encoder {
 	case EncoderVAAPI:
 		targetUsage := 7
-		keyInt := 60
+		keyInt := 30
 		if profile == ProfileCinema {
 			targetUsage = 4
-			keyInt = 120
+			keyInt = 60
 		}
 		videoChain = fmt.Sprintf(
 			"%s ! %s ! %s ! glupload ! glcolorconvert ! video/x-raw(memory:GLMemory),format=NV12 ! gldownload ! vapostproc ! video/x-raw(memory:VAMemory),format=NV12 ! vah264enc rate-control=cbr bitrate=%d key-int-max=%d b-frames=0 num-slices=4 target-usage=%d",
@@ -121,18 +121,18 @@ func BuildPipelineSpec(cfg Config) (string, error) {
 		)
 	case EncoderNVENC:
 		videoChain = fmt.Sprintf(
-			"%s ! %s ! %s ! glupload ! glcolorconvert ! gldownload ! videoconvert ! nvh264enc rc-mode=cbr bitrate=%d zerolatency=true gop-size=60 bframes=0 preset=low-latency-hq",
+			"%s ! %s ! %s ! glupload ! glcolorconvert ! gldownload ! videoconvert ! nvh264enc rc-mode=cbr bitrate=%d zerolatency=true gop-size=30 bframes=0 preset=low-latency-hq",
 			src, dmabufCaps, srcQueue, bitrate,
 		)
 	default:
 		videoChain = fmt.Sprintf(
-			"%s ! %s ! %s ! glupload ! glcolorconvert ! gldownload ! videoconvert ! x264enc tune=zerolatency speed-preset=ultrafast bitrate=%d key-int-max=60 bframes=0 sliced-threads=true",
+			"%s ! %s ! %s ! glupload ! glcolorconvert ! gldownload ! videoconvert ! x264enc tune=zerolatency speed-preset=ultrafast bitrate=%d key-int-max=30 bframes=0 sliced-threads=true",
 			src, dmabufCaps, srcQueue, bitrate,
 		)
 	}
 
 	spec := fmt.Sprintf(
-		"webrtcbin name=sendrecv bundle-policy=max-bundle latency=0 %s ! video/x-h264,stream-format=byte-stream,alignment=au,profile=%s ! h264parse config-interval=-1 ! rtph264pay config-interval=-1 aggregate-mode=zero-latency pt=96 ! application/x-rtp,media=video,encoding-name=H264,payload=96 ! sendrecv.",
+		"webrtcbin name=sendrecv bundle-policy=max-bundle latency=0 %s ! video/x-h264,stream-format=byte-stream,alignment=au,profile=%s ! h264parse config-interval=-1 ! rtph264pay config-interval=-1 aggregate-mode=zero-latency mtu=1200 pt=96 ! application/x-rtp,media=video,encoding-name=H264,payload=96 ! sendrecv.",
 		videoChain, h264Profile,
 	)
 

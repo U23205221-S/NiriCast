@@ -58,7 +58,8 @@ func TestBuildPipelineSpec(t *testing.T) {
 				Encoder: stream.EncoderVAAPI,
 			},
 			wantContains: []string{
-				"pipewiresrc path=42",
+				"pipewiresrc name=pwsrc path=42",
+				"keepalive-time=16",
 				"video/x-raw(memory:DMABuf),format=DMA_DRM",
 				"XR24:0x0100000000000002",
 				"queue leaky=downstream",
@@ -68,6 +69,7 @@ func TestBuildPipelineSpec(t *testing.T) {
 				"b-frames=0",
 				"profile=constrained-baseline",
 				"aggregate-mode=zero-latency",
+				"mtu=1200",
 			},
 			wantAbsent: []string{
 				"XR24:0x0100000000000006",
@@ -84,7 +86,7 @@ func TestBuildPipelineSpec(t *testing.T) {
 				EnableAudio: true,
 			},
 			wantContains: []string{
-				"pipewiresrc path=99",
+				"pipewiresrc name=pwsrc path=99",
 				"vah264enc",
 				"profile=main",
 				"opusenc",

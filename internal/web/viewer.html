@@ -117,8 +117,17 @@
       .catch(function (err) { scheduleRetry("Negotiation failed: " + err.message + "."); });
   }
 
+  function refreshStatus() {
+    fetch("/api/status").then(function (r) { return r.json(); }).then(function (st) {
+      btnGaming.setAttribute("aria-pressed", String(st.profile === "gaming"));
+      btnCinema.setAttribute("aria-pressed", String(st.profile === "cinema"));
+      meta.textContent = st.profile + " " + Math.round(st.bitrate_kbps / 1000) + " Mbps " + st.encoder;
+    }).catch(function () {});
+  }
+
   function connect() {
     clearTimeout(retryTimer);
+    refreshStatus();
     setState("connecting", "Connecting", "Opening the signaling channel to the laptop.");
     var proto = location.protocol === "https:" ? "wss://" : "ws://";
     ws = new WebSocket(proto + location.host + "/ws");
