@@ -1,0 +1,293 @@
+#!/usr/bin/env python3
+import json
+import os
+import random
+import sys
+import gi
+
+gi.require_version("Gio", "2.0")
+gi.require_version("GLib", "2.0")
+gi.require_version("Gst", "1.0")
+gi.require_version("GstSdp", "1.0")
+gi.require_version("GstWebRTC", "1.0")
+from gi.repository import Gio, GLib, Gst, GstSdp, GstWebRTC
+
+Gst.init(None)
+
+
+def emit(payload):
+    sys.stdout.write(json.dumps(payload) + "\n")
+    sys.stdout.flush()
+
+
+class PortalScreenCast:
+    def __init__(self, token_path):
+        self.token_path = token_path
+        self.bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        self.portal = Gio.DBusProxy.new_sync(
+            self.bus,
+            Gio.DBusProxyFlags.NONE,
+            None,
+            "org.freedesktop.portal.Desktop",
+            "/org/freedesktop/portal/desktop",
+            "org.freedesktop.portal.ScreenCast",
+            None,
+        )
+        self.sender = self.bus.get_unique_name().lstrip(":").replace(".", "_")
+        self.session_handle = None
+        self.node_id = None
+        self.pw_fd = -1
+
+    def _load_token(self):
+        try:
+            if self.token_path and os.path.exists(self.token_path):
+                with open(self.token_path, "r", encoding="utf-8") as f:
+                    return f.read().strip()
+        except Exception:
+            pass
+        return ""
+
+    def _save_token(self, token):
+        if not self.token_path or not token:
+            return
+        try:
+            os.makedirs(os.path.dirname(self.token_path), exist_ok=True)
+            with open(self.token_path, "w", encoding="utf-8") as f:
+                f.write(token)
+        except Exception:
+            pass
+
+    def _call_request(self, method, args_variant, on_done):
+        token = f"niricast_{random.randint(10000, 99999)}"
+        req_path = f"/org/freedesktop/portal/desktop/request/{self.sender}/{token}"
+        sub_id = None
+
+        def on_signal(_conn, _sender, _path, _iface, _sig, params):
+            nonlocal sub_id
+            if sub_id is not None:
+                self.bus.signal_unsubscribe(sub_id)
+                sub_id = None
+            response, results = params.unpack()
+            on_done(response, results)
+
+        sub_id = self.bus.signal_subscribe(
+            "org.freedesktop.portal.Desktop",
+            "org.freedesktop.portal.Request",
+            "Response",
+            req_path,
+            None,
+            Gio.DBusSignalFlags.NO_MATCH_RULE,
+            on_signal,
+        )
+        self.portal.call_sync(
+            method,
+            args_variant(token),
+            Gio.DBusCallFlags.NONE,
+            -1,
+            None,
+        )
+
+    def start(self, on_ready):
+        session_token = f"niricast_sess_{random.randint(10000, 99999)}"
+
+        def after_create(code, results):
+            if code != 0:
+                emit({"type": "error", "error": f"CreateSession rejected ({code})"})
+                return
+            self.session_handle = results.get("session_handle")
+            self._select_sources(on_ready)
+
+        self._call_request(
+            "CreateSession",
+            lambda req_tok: GLib.Variant(
+                "(a{sv})",
+                (
+                    {
+                        "handle_token": GLib.Variant("s", req_tok),
+                        "session_handle_token": GLib.Variant("s", session_token),
+                    },
+                ),
+            ),
+            after_create,
+        )
+
+    def _select_sources(self, on_ready):
+        opts = {
+            "types": GLib.Variant("u", 7),
+            "multiple": GLib.Variant("b", False),
+            "cursor_mode": GLib.Variant("u", 2),
+            "persist_mode": GLib.Variant("u", 2),
+        }
+        saved = self._load_token()
+        if saved:
+            opts["restore_token"] = GLib.Variant("s", saved)
+
+        def after_select(code, _results):
+            if code != 0:
+                emit({"type": "error", "error": f"SelectSources rejected ({code})"})
+                return
+            self._start_stream(on_ready)
+
+        self._call_request(
+            "SelectSources",
+            lambda req_tok: GLib.Variant(
+                "(oa{sv})",
+                (
+                    self.session_handle,
+                    {**opts, "handle_token": GLib.Variant("s", req_tok)},
+                ),
+            ),
+            after_select,
+        )
+
+    def _start_stream(self, on_ready):
+        def after_start(code, results):
+            if code != 0:
+                emit({"type": "error", "error": f"Start rejected ({code})"})
+                return
+            if "restore_token" in results:
+                self._save_token(results["restore_token"])
+            streams = results.get("streams", [])
+            if not streams:
+                emit({"type": "error", "error": "No PipeWire streams returned by portal"})
+                return
+            self.node_id = int(streams[0][0])
+            res, fd_list = self.portal.call_with_unix_fd_list_sync(
+                "OpenPipeWireRemote",
+                GLib.Variant("(oa{sv})", (self.session_handle, {})),
+                Gio.DBusCallFlags.NONE,
+                -1,
+                None,
+                None,
+            )
+            fd_idx = res.unpack()[0]
+            self.pw_fd = fd_list.get(fd_idx)
+            on_ready(self.node_id, self.pw_fd)
+
+        self._call_request(
+            "Start",
+            lambda req_tok: GLib.Variant(
+                "(osa{sv})",
+                (
+                    self.session_handle,
+                    "",
+                    {"handle_token": GLib.Variant("s", req_tok)},
+                ),
+            ),
+            after_start,
+        )
+
+
+class WebRTCSession:
+    def __init__(self, peer_id, pipeline_spec):
+        self.peer_id = peer_id
+        self.pipeline = Gst.parse_launch(pipeline_spec)
+        self.webrtc = self.pipeline.get_by_name("sendrecv")
+        self.webrtc.connect("on-negotiation-needed", self._on_negotiation_needed)
+        self.webrtc.connect("on-ice-candidate", self._on_ice_candidate)
+        bus = self.pipeline.get_bus()
+        bus.add_signal_watch()
+        bus.connect("message::error", self._on_bus_error)
+
+    def start(self):
+        self.pipeline.set_state(Gst.State.PLAYING)
+
+    def stop(self):
+        if self.pipeline:
+            self.pipeline.set_state(Gst.State.NULL)
+            self.pipeline = None
+
+    def _on_bus_error(self, _bus, msg):
+        err, debug = msg.parse_error()
+        emit({"type": "error", "peer_id": self.peer_id, "error": f"{err.message} ({debug})"})
+
+    def _on_negotiation_needed(self, element):
+        promise = Gst.Promise.new_with_change_func(self._on_offer_created, element, None)
+        element.emit("create-offer", None, promise)
+
+    def _on_offer_created(self, promise, element, _user_data):
+        reply = promise.get_reply()
+        offer = reply.get_value("offer")
+        promise2 = Gst.Promise.new()
+        element.emit("set-local-description", offer, promise2)
+        promise2.interrupt()
+        emit({"type": "offer", "peer_id": self.peer_id, "sdp": offer.sdp.as_text()})
+
+    def _on_ice_candidate(self, _element, mline_index, candidate):
+        emit(
+            {
+                "type": "ice",
+                "peer_id": self.peer_id,
+                "sdpMLineIndex": int(mline_index),
+                "candidate": candidate,
+            }
+        )
+
+    def handle_answer(self, sdp_text):
+        res, sdp_msg = GstSdp.SDPMessage.new()
+        GstSdp.sdp_message_parse_buffer(bytes(sdp_text.encode("utf-8")), sdp_msg)
+        answer = GstWebRTC.WebRTCSessionDescription.new(GstWebRTC.WebRTCSDPType.ANSWER, sdp_msg)
+        promise = Gst.Promise.new()
+        self.webrtc.emit("set-remote-description", answer, promise)
+        promise.interrupt()
+
+    def handle_ice(self, mline_index, candidate):
+        self.webrtc.emit("add-ice-candidate", int(mline_index), candidate)
+
+
+def main():
+    token_path = os.environ.get(
+        "NIRICAST_TOKEN_FILE",
+        os.path.expanduser("~/.config/niricast/restore_token"),
+    )
+    portal = PortalScreenCast(token_path)
+    peers = {}
+
+    def on_portal_ready(node_id, pw_fd):
+        emit({"type": "portal_ready", "node_id": node_id, "pw_fd": pw_fd})
+
+    portal.start(on_portal_ready)
+
+    def on_stdin(source, condition):
+        if condition & GLib.IOCondition.HUP:
+            loop.quit()
+            return False
+        line = source.readline()
+        if not line:
+            return True
+        try:
+            cmd = json.loads(line)
+        except Exception as exc:
+            emit({"type": "error", "error": f"invalid command json: {exc}"})
+            return True
+
+        ctype = cmd.get("type")
+        peer_id = cmd.get("peer_id", "default")
+        if ctype == "create_offer":
+            if peer_id in peers:
+                peers[peer_id].stop()
+            spec = cmd.get("pipeline_spec")
+            try:
+                sess = WebRTCSession(peer_id, spec)
+                peers[peer_id] = sess
+                sess.start()
+            except Exception as exc:
+                emit({"type": "error", "peer_id": peer_id, "error": str(exc)})
+        elif ctype == "answer" and peer_id in peers:
+            peers[peer_id].handle_answer(cmd.get("sdp", ""))
+        elif ctype == "ice" and peer_id in peers:
+            peers[peer_id].handle_ice(cmd.get("sdpMLineIndex", 0), cmd.get("candidate", ""))
+        elif ctype == "stop_peer" and peer_id in peers:
+            peers[peer_id].stop()
+            del peers[peer_id]
+        return True
+
+    ch = GLib.IOChannel.unix_new(sys.stdin.fileno())
+    GLib.io_add_watch(ch, GLib.IOCondition.IN | GLib.IOCondition.HUP, on_stdin)
+
+    loop = GLib.MainLoop()
+    loop.run()
+
+
+if __name__ == "__main__":
+    main()

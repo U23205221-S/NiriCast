@@ -1,0 +1,253 @@
+package worker
+
+import (
+	"bufio"
+	"context"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"io"
+	"os/exec"
+	"sync"
+	"time"
+
+	"github.com/renzosandovalmio/niricast/internal/stream"
+)
+
+//go:embed gst_worker.py
+var defaultWorkerScript string
+
+// Config defines parameters for the supervised Wayland/GStreamer media worker.
+type Config struct {
+	Profile      stream.Profile
+	Encoder      stream.EncoderType
+	BitrateKbps  int
+	EnableAudio  bool
+	TokenFile    string
+	CustomScript string
+}
+
+// Command is a JSON message sent from the Go supervisor to the media worker over stdin.
+type Command struct {
+	Type          string `json:"type"`
+	PeerID        string `json:"peer_id,omitempty"`
+	PipelineSpec  string `json:"pipeline_spec,omitempty"`
+	SDP           string `json:"sdp,omitempty"`
+	Candidate     string `json:"candidate,omitempty"`
+	SDPMLineIndex int    `json:"sdpMLineIndex,omitempty"`
+}
+
+// Event is a JSON message emitted by the media worker on stdout.
+type Event struct {
+	Type          string `json:"type"`
+	PeerID        string `json:"peer_id,omitempty"`
+	NodeID        uint32 `json:"node_id,omitempty"`
+	PipeWireFD    int    `json:"pw_fd,omitempty"`
+	SDP           string `json:"sdp,omitempty"`
+	Candidate     string `json:"candidate,omitempty"`
+	SDPMLineIndex int    `json:"sdpMLineIndex,omitempty"`
+	Error         string `json:"error,omitempty"`
+}
+
+// Supervisor manages the child Python/GStreamer process, auto-restarting it on unexpected crashes.
+type Supervisor struct {
+	mu       sync.Mutex
+	cfg      Config
+	stdin    io.WriteCloser
+	cancel   context.CancelFunc
+	nodeID   uint32
+	pwFD     int
+	handlers []func(Event)
+}
+
+// NewSupervisor creates a new media worker Supervisor.
+func NewSupervisor(cfg Config) *Supervisor {
+	if cfg.Profile == "" {
+		cfg.Profile = stream.ProfileGaming
+	}
+	if cfg.Encoder == "" {
+		cfg.Encoder = stream.EncoderVAAPI
+	}
+	return &Supervisor{cfg: cfg}
+}
+
+// OnEvent registers a listener for worker events.
+func (s *Supervisor) OnEvent(fn func(Event)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.handlers = append(s.handlers, fn)
+}
+
+// SetProfile updates the active streaming profile and bitrate for new or reconnected offers.
+func (s *Supervisor) SetProfile(profile stream.Profile) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.cfg.Profile = profile
+	s.cfg.EnableAudio = (profile == stream.ProfileCinema)
+}
+
+// Profile returns the currently active streaming profile.
+func (s *Supervisor) Profile() stream.Profile {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cfg.Profile
+}
+
+// Start launches the supervised worker loop in the background.
+func (s *Supervisor) Start(ctx context.Context) error {
+	s.mu.Lock()
+	if s.cancel != nil {
+		s.mu.Unlock()
+		return errors.New("supervisor already started")
+	}
+	runCtx, cancel := context.WithCancel(ctx)
+	s.cancel = cancel
+	s.mu.Unlock()
+
+	readyCh := make(chan error, 1)
+	go s.superviseLoop(runCtx, readyCh)
+	return <-readyCh
+}
+
+// Stop terminates the supervised worker loop.
+func (s *Supervisor) Stop() {
+	s.mu.Lock()
+	cancel := s.cancel
+	stdin := s.stdin
+	s.cancel = nil
+	s.stdin = nil
+	s.mu.Unlock()
+
+	if stdin != nil {
+		_ = stdin.Close()
+	}
+	if cancel != nil {
+		cancel()
+	}
+}
+
+// Send writes a command to the running media worker, automatically populating the GStreamer pipeline spec on create_offer.
+func (s *Supervisor) Send(cmd Command) error {
+	s.mu.Lock()
+	stdin := s.stdin
+	nodeID := s.nodeID
+	pwFD := s.pwFD
+	cfg := s.cfg
+	s.mu.Unlock()
+
+	if stdin == nil {
+		return errors.New("worker stdin not ready")
+	}
+
+	if cmd.Type == "create_offer" && cmd.PipelineSpec == "" && nodeID > 0 {
+		spec, err := stream.BuildPipelineSpec(stream.Config{
+			NodeID:      nodeID,
+			PipeWireFD:  pwFD,
+			Profile:     cfg.Profile,
+			Encoder:     cfg.Encoder,
+			BitrateKbps: cfg.BitrateKbps,
+			EnableAudio: cfg.EnableAudio,
+		})
+		if err != nil {
+			return err
+		}
+		cmd.PipelineSpec = spec
+	}
+
+	data, err := json.Marshal(cmd)
+	if err != nil {
+		return err
+	}
+	_, err = stdin.Write(append(data, '\n'))
+	return err
+}
+
+func (s *Supervisor) superviseLoop(ctx context.Context, firstStart chan<- error) {
+	first := true
+	for {
+		if ctx.Err() != nil {
+			return
+		}
+
+		script := s.cfg.CustomScript
+		if script == "" {
+			script = defaultWorkerScript
+		}
+
+		cmd := exec.CommandContext(ctx, "python3", "-u", "-c", script)
+		stdin, err := cmd.StdinPipe()
+		if err != nil {
+			if first {
+				firstStart <- err
+				return
+			}
+			time.Sleep(250 * time.Millisecond)
+			continue
+		}
+		stdout, err := cmd.StdoutPipe()
+		if err != nil {
+			if first {
+				firstStart <- err
+				return
+			}
+			time.Sleep(250 * time.Millisecond)
+			continue
+		}
+
+		if err := cmd.Start(); err != nil {
+			if first {
+				firstStart <- err
+				return
+			}
+			time.Sleep(250 * time.Millisecond)
+			continue
+		}
+
+		s.mu.Lock()
+		s.stdin = stdin
+		s.mu.Unlock()
+
+		if first {
+			first = false
+			firstStart <- nil
+		}
+
+		scanner := bufio.NewScanner(stdout)
+		scanner.Buffer(make([]byte, 64*1024), 1024*1024)
+		for scanner.Scan() {
+			var ev Event
+			if err := json.Unmarshal(scanner.Bytes(), &ev); err != nil {
+				continue
+			}
+			s.handleEvent(ev)
+		}
+
+		_ = cmd.Wait()
+		if ctx.Err() != nil {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+func (s *Supervisor) handleEvent(ev Event) {
+	s.mu.Lock()
+	if ev.Type == "portal_ready" {
+		s.nodeID = ev.NodeID
+		s.pwFD = ev.PipeWireFD
+	}
+	if ev.Type == "offer" && ev.SDP != "" {
+		stCfg := stream.Config{
+			Profile:     s.cfg.Profile,
+			BitrateKbps: s.cfg.BitrateKbps,
+		}
+		ev.SDP = stream.InjectSDPBitrate(ev.SDP, "video", stCfg.EffectiveBitrateKbps())
+	}
+	handlers := make([]func(Event), len(s.handlers))
+	copy(handlers, s.handlers)
+	s.mu.Unlock()
+
+	for _, fn := range handlers {
+		fn(ev)
+	}
+}
