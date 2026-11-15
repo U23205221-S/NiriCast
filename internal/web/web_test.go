@@ -47,3 +47,42 @@ func TestViewerHTML(t *testing.T) {
 		}
 	})
 }
+
+func TestControlHTML(t *testing.T) {
+	html := string(web.ControlHTML())
+
+	required := []struct {
+		name string
+		want string
+	}{
+		{"status endpoint", "/api/status"},
+		{"profile endpoint", "/api/profile"},
+		{"fps endpoint", "/api/fps"},
+		{"niri action endpoint", "/api/niri"},
+		{"niri targets endpoint", "/api/niri/targets"},
+		{"qr code endpoint", "/api/qr.svg"},
+		{"visible keyboard focus style", ":focus-visible"},
+		{"loading state", `data-state="loading"`},
+		{"error state", `data-state="error"`},
+		{"empty state", `data-state="empty"`},
+	}
+	for _, tt := range required {
+		t.Run(tt.name, func(t *testing.T) {
+			if !strings.Contains(html, tt.want) {
+				t.Fatalf("control HTML missing %q", tt.want)
+			}
+		})
+	}
+
+	t.Run("contains no em dash character", func(t *testing.T) {
+		if strings.ContainsRune(html, '\u2014') {
+			t.Fatal("control HTML must not contain an em dash")
+		}
+	})
+
+	t.Run("does not remove focus outline without replacement", func(t *testing.T) {
+		if strings.Contains(html, "outline: none") || strings.Contains(html, "outline:none") {
+			t.Fatal("control HTML must not disable focus outlines")
+		}
+	})
+}

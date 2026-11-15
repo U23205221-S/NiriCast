@@ -1,0 +1,688 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NiriCast Control Panel</title>
+  <!-- Draft without design direction: ENERGY 1 / RHYTHM 1 / MOTION 1 -->
+  <style>
+    :root {
+      --bg: #0B0D10;
+      --surface: #14181F;
+      --surface-alt: #1B2029;
+      --fg: #F4F5F7;
+      --muted: #B0B7C3;
+      --border: #64748B;
+      --accent: #F0B429;
+      --ok: #51CF66;
+      --danger: #FF8787;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      min-height: 100dvh;
+      background: var(--bg);
+      color: var(--fg);
+      font-family: system-ui, -apple-system, sans-serif;
+      font-size: clamp(0.95rem, 0.9rem + 0.25vw, 1.05rem);
+      line-height: 1.5;
+      padding: clamp(16px, 3vw, 32px);
+    }
+
+    .shell {
+      max-width: 1200px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: clamp(16px, 2.5vw, 24px);
+    }
+
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .brand h1 {
+      font-size: clamp(1.25rem, 1.1rem + 0.6vw, 1.6rem);
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+
+    .brand p {
+      color: var(--muted);
+      font-size: 0.9rem;
+    }
+
+    .status-strip {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      min-height: 36px;
+      padding: 6px 12px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      font-size: 0.875rem;
+      color: var(--fg);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .badge[data-ready="true"] {
+      border-color: var(--ok);
+      color: var(--ok);
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 16px;
+      align-items: start;
+    }
+
+    @media (min-width: 640px) {
+      .grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 20px;
+      }
+      .panel-sources {
+        grid-column: 1 / -1;
+      }
+    }
+
+    @media (min-width: 1024px) {
+      .grid {
+        grid-template-columns: 320px 1fr 300px;
+        gap: 24px;
+      }
+      .panel-sources {
+        grid-column: auto;
+      }
+    }
+
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: clamp(16px, 2vw, 22px);
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      min-width: 0;
+    }
+
+    .panel-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .panel-title {
+      font-size: 1.05rem;
+      font-weight: 600;
+    }
+
+    .panel-subtitle {
+      color: var(--muted);
+      font-size: 0.875rem;
+    }
+
+    .field-group {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .field-label {
+      font-size: 0.875rem;
+      font-weight: 600;
+      color: var(--muted);
+    }
+
+    .btn-row {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+      gap: 10px;
+    }
+
+    button, .link-btn, select {
+      min-height: 44px;
+      min-width: 44px;
+      padding: 10px 14px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--surface-alt);
+      color: var(--fg);
+      font-family: inherit;
+      font-size: 0.925rem;
+      font-weight: 600;
+      cursor: pointer;
+      text-align: left;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    button:hover, .link-btn:hover, select:hover {
+      border-color: var(--fg);
+    }
+
+    button:active, .link-btn:active {
+      background: var(--bg);
+    }
+
+    button[aria-pressed="true"], button[data-active="true"] {
+      border-color: var(--accent);
+      border-width: 2px;
+      color: var(--accent);
+    }
+
+    button:focus-visible, .link-btn:focus-visible, select:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    .btn-meta {
+      font-size: 0.8rem;
+      font-weight: 400;
+      color: var(--muted);
+    }
+
+    .target-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .target-btn {
+      width: 100%;
+      flex-direction: column;
+      align-items: flex-start;
+      justify-content: center;
+      gap: 2px;
+    }
+
+    .target-btn-top {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .target-title {
+      font-weight: 600;
+      word-break: break-word;
+    }
+
+    .target-tag {
+      font-size: 0.78rem;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+
+    .qr-box {
+      background: #ffffff;
+      border-radius: 8px;
+      padding: 12px;
+      width: 100%;
+      max-width: 220px;
+      aspect-ratio: 1 / 1;
+      margin: 0 auto;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .qr-box img {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    .url-code {
+      display: block;
+      padding: 10px 12px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.875rem;
+      color: var(--fg);
+      word-break: break-all;
+    }
+
+    .state-banner {
+      padding: 12px 14px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      font-size: 0.9rem;
+      color: var(--muted);
+    }
+
+    .state-banner[data-state="error"] {
+      border-color: var(--danger);
+      color: var(--danger);
+    }
+
+    .state-banner[hidden] {
+      display: none;
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header>
+      <div class="brand">
+        <h1>NiriCast Studio Control</h1>
+        <p>Manage Niri screen-cast target, quality profile, frame rate, and Smart TV pairing.</p>
+      </div>
+      <div class="status-strip" aria-live="polite">
+        <span id="badge-portal" class="badge" data-ready="false">Portal: Checking</span>
+        <span id="badge-encoder" class="badge">Encoder: --</span>
+        <span id="badge-peers" class="badge">TV Viewers: 0</span>
+      </div>
+    </header>
+
+    <div id="global-alert" class="state-banner" data-state="loading" role="status" aria-live="polite">
+      Loading NiriCast status...
+    </div>
+
+    <main class="grid">
+      <section class="panel" aria-labelledby="heading-quality">
+        <div>
+          <h2 id="heading-quality" class="panel-title">Stream Profile &amp; FPS</h2>
+          <p class="panel-subtitle">Changes apply immediately to active TV viewers.</p>
+        </div>
+
+        <div class="field-group">
+          <span class="field-label">Encoding Profile</span>
+          <div class="btn-row">
+            <button id="btn-profile-gaming" type="button" aria-pressed="true">
+              <span>Gaming</span>
+              <span class="btn-meta">Low latency</span>
+            </button>
+            <button id="btn-profile-cinema" type="button" aria-pressed="false">
+              <span>Cinema 4K</span>
+              <span class="btn-meta">High bitrate</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="field-group">
+          <span class="field-label">Target Frame Rate</span>
+          <div class="btn-row">
+            <button id="btn-fps-30" type="button" aria-pressed="false">
+              <span>30 fps</span>
+              <span class="btn-meta">30 Hz TVs</span>
+            </button>
+            <button id="btn-fps-60" type="button" aria-pressed="true">
+              <span>60 fps</span>
+              <span class="btn-meta">Smooth motion</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="field-group">
+          <span class="field-label">Current Stream Telemetry</span>
+          <div id="telemetry-text" class="state-banner" data-state="ready">
+            Bitrate: -- Mbps | Active cast target: monitor
+          </div>
+        </div>
+      </section>
+
+      <section class="panel panel-sources" aria-labelledby="heading-sources">
+        <div class="panel-header">
+          <div>
+            <h2 id="heading-sources" class="panel-title">Niri Dynamic Cast Source</h2>
+            <p class="panel-subtitle">Switch the shared monitor or window on the fly without reconnecting the TV.</p>
+          </div>
+          <button id="btn-refresh-targets" type="button">Refresh Sources</button>
+        </div>
+
+        <div class="field-group">
+          <span class="field-label">Quick Cast Actions</span>
+          <div class="btn-row">
+            <button id="btn-cast-monitor" type="button" data-active="true">
+              <span>Focused Monitor</span>
+              <span class="btn-meta">Full screen</span>
+            </button>
+            <button id="btn-cast-window" type="button" data-active="false">
+              <span>Focused Window</span>
+              <span class="btn-meta">Active app</span>
+            </button>
+            <button id="btn-cast-clear" type="button" data-active="false">
+              <span>Pause Stream</span>
+              <span class="btn-meta">Blank screen</span>
+            </button>
+          </div>
+        </div>
+
+        <div id="targets-state" class="state-banner" data-state="loading" hidden>
+          Loading Niri monitors and windows...
+        </div>
+
+        <div class="field-group">
+          <span class="field-label">Monitors (<span id="count-outputs">0</span>)</span>
+          <div id="list-outputs" class="target-list" data-state="empty"></div>
+        </div>
+
+        <div class="field-group">
+          <span class="field-label">Open Windows (<span id="count-windows">0</span>)</span>
+          <div id="list-windows" class="target-list" data-state="empty"></div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="heading-tv">
+        <div>
+          <h2 id="heading-tv" class="panel-title">Connect Smart TV</h2>
+          <p class="panel-subtitle">Scan with your phone or open the address in your TV browser.</p>
+        </div>
+
+        <div class="qr-box">
+          <img id="qr-img" src="/api/qr.svg" alt="QR code for the Smart TV viewer URL">
+        </div>
+
+        <div class="field-group">
+          <label for="select-lan-url" class="field-label">LAN Address</label>
+          <select id="select-lan-url" aria-label="Select LAN address"></select>
+          <code id="tv-url-display" class="url-code">http://localhost:3131</code>
+        </div>
+
+        <div class="btn-row">
+          <button id="btn-copy-url" type="button">Copy Address</button>
+          <a id="link-open-viewer" class="link-btn" href="/" target="_blank" rel="noopener">Open TV View</a>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      const badgePortal = document.getElementById("badge-portal");
+      const badgeEncoder = document.getElementById("badge-encoder");
+      const badgePeers = document.getElementById("badge-peers");
+      const globalAlert = document.getElementById("global-alert");
+      const telemetryText = document.getElementById("telemetry-text");
+
+      const btnGaming = document.getElementById("btn-profile-gaming");
+      const btnCinema = document.getElementById("btn-profile-cinema");
+      const btnFps30 = document.getElementById("btn-fps-30");
+      const btnFps60 = document.getElementById("btn-fps-60");
+
+      const btnCastMonitor = document.getElementById("btn-cast-monitor");
+      const btnCastWindow = document.getElementById("btn-cast-window");
+      const btnCastClear = document.getElementById("btn-cast-clear");
+      const btnRefreshTargets = document.getElementById("btn-refresh-targets");
+
+      const targetsState = document.getElementById("targets-state");
+      const listOutputs = document.getElementById("list-outputs");
+      const listWindows = document.getElementById("list-windows");
+      const countOutputs = document.getElementById("count-outputs");
+      const countWindows = document.getElementById("count-windows");
+
+      const qrImg = document.getElementById("qr-img");
+      const selectLanUrl = document.getElementById("select-lan-url");
+      const tvUrlDisplay = document.getElementById("tv-url-display");
+      const btnCopyUrl = document.getElementById("btn-copy-url");
+
+      let currentCastTarget = "monitor";
+      let selectedLanUrl = "";
+
+      function setBanner(el, state, text) {
+        if (!text) {
+          el.hidden = true;
+          return;
+        }
+        el.hidden = false;
+        el.setAttribute("data-state", state);
+        el.textContent = text;
+      }
+
+      function renderStatus(st) {
+        setBanner(globalAlert, "ready", "");
+        const ready = Boolean(st.portal_ready);
+        badgePortal.setAttribute("data-ready", ready ? "true" : "false");
+        badgePortal.textContent = ready
+          ? "Portal: Ready (node " + (st.node_id || "-") + ")"
+          : "Portal: Waiting for screen permission";
+        badgeEncoder.textContent = "Encoder: " + (st.encoder || "auto");
+        badgePeers.textContent = "TV Viewers: " + String(st.connected_peers || 0);
+
+        const isCinema = st.profile === "cinema";
+        btnGaming.setAttribute("aria-pressed", isCinema ? "false" : "true");
+        btnCinema.setAttribute("aria-pressed", isCinema ? "true" : "false");
+
+        const is30 = st.fps === 30;
+        btnFps30.setAttribute("aria-pressed", is30 ? "true" : "false");
+        btnFps60.setAttribute("aria-pressed", is30 ? "false" : "true");
+
+        currentCastTarget = st.cast_target || "monitor";
+        btnCastMonitor.setAttribute("data-active", currentCastTarget === "monitor" ? "true" : "false");
+        btnCastWindow.setAttribute("data-active", currentCastTarget === "window" ? "true" : "false");
+        btnCastClear.setAttribute("data-active", currentCastTarget === "clear" ? "true" : "false");
+
+        const mbps = st.bitrate_kbps ? (st.bitrate_kbps / 1000).toFixed(1) : "--";
+        telemetryText.textContent =
+          "Bitrate: " + mbps + " Mbps | FPS: " + (st.fps || 60) + " | Active target: " + currentCastTarget;
+
+        const urls = Array.isArray(st.lan_urls) && st.lan_urls.length > 0
+          ? st.lan_urls
+          : [window.location.origin];
+
+        if (!selectedLanUrl || urls.indexOf(selectedLanUrl) === -1) {
+          selectedLanUrl = urls[0];
+          selectLanUrl.innerHTML = "";
+          urls.forEach(function (u) {
+            const opt = document.createElement("option");
+            opt.value = u;
+            opt.textContent = u;
+            selectLanUrl.appendChild(opt);
+          });
+          updateQR(selectedLanUrl);
+        }
+      }
+
+      function updateQR(url) {
+        selectedLanUrl = url;
+        tvUrlDisplay.textContent = url;
+        qrImg.src = "/api/qr.svg?url=" + encodeURIComponent(url);
+      }
+
+      selectLanUrl.addEventListener("change", function () {
+        updateQR(selectLanUrl.value);
+      });
+
+      btnCopyUrl.addEventListener("click", function () {
+        const text = tvUrlDisplay.textContent;
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(function () {
+            btnCopyUrl.textContent = "Copied";
+            setTimeout(function () { btnCopyUrl.textContent = "Copy Address"; }, 1500);
+          });
+        }
+      });
+
+      function fetchStatus() {
+        return fetch("/api/status")
+          .then(function (r) {
+            if (!r.ok) throw new Error("HTTP " + r.status);
+            return r.json();
+          })
+          .then(renderStatus)
+          .catch(function (err) {
+            setBanner(globalAlert, "error", "Could not reach NiriCast daemon (" + err.message + "). Check that niricast is running.");
+          });
+      }
+
+      function setProfile(profile) {
+        fetch("/api/profile", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ profile: profile })
+        })
+          .then(function (r) { return r.json(); })
+          .then(renderStatus)
+          .catch(function (err) {
+            setBanner(globalAlert, "error", "Failed to switch profile: " + err.message);
+          });
+      }
+
+      function setFPS(fps) {
+        fetch("/api/fps", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ fps: fps })
+        })
+          .then(function (r) { return r.json(); })
+          .then(renderStatus)
+          .catch(function (err) {
+            setBanner(globalAlert, "error", "Failed to switch FPS: " + err.message);
+          });
+      }
+
+      function sendNiriCast(payload) {
+        fetch("/api/niri", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        })
+          .then(function (r) {
+            if (!r.ok) throw new Error("HTTP " + r.status);
+            return r.json();
+          })
+          .then(function () {
+            return Promise.all([fetchStatus(), fetchTargets()]);
+          })
+          .catch(function (err) {
+            setBanner(globalAlert, "error", "Niri dynamic cast action failed: " + err.message);
+          });
+      }
+
+      function fetchTargets() {
+        setBanner(targetsState, "loading", "Loading Niri monitors and windows...");
+        return fetch("/api/niri/targets")
+          .then(function (r) {
+            if (!r.ok) throw new Error("HTTP " + r.status);
+            return r.json();
+          })
+          .then(function (data) {
+            setBanner(targetsState, "ready", "");
+            const outputs = Array.isArray(data.outputs) ? data.outputs : [];
+            const windows = Array.isArray(data.windows) ? data.windows : [];
+
+            countOutputs.textContent = String(outputs.length);
+            countWindows.textContent = String(windows.length);
+
+            listOutputs.innerHTML = "";
+            if (outputs.length === 0) {
+              listOutputs.setAttribute("data-state", "empty");
+              const emptyOut = document.createElement("div");
+              emptyOut.className = "state-banner";
+              emptyOut.setAttribute("data-state", "empty");
+              emptyOut.textContent = "No active Niri monitors detected.";
+              listOutputs.appendChild(emptyOut);
+            } else {
+              listOutputs.setAttribute("data-state", "ready");
+              outputs.forEach(function (o) {
+                const btn = document.createElement("button");
+                btn.type = "button";
+                btn.className = "target-btn";
+                const tag = "monitor:" + o.name;
+                btn.setAttribute("data-active", currentCastTarget === tag ? "true" : "false");
+
+                const top = document.createElement("div");
+                top.className = "target-btn-top";
+                const title = document.createElement("span");
+                title.className = "target-title";
+                title.textContent = o.name + (o.model ? " (" + o.model + ")" : "");
+                const res = document.createElement("span");
+                res.className = "target-tag";
+                res.textContent = o.width && o.height ? o.width + "x" + o.height : "Monitor";
+                top.appendChild(title);
+                top.appendChild(res);
+                btn.appendChild(top);
+
+                btn.addEventListener("click", function () {
+                  sendNiriCast({ target: "monitor", output: o.name });
+                });
+                listOutputs.appendChild(btn);
+              });
+            }
+
+            listWindows.innerHTML = "";
+            if (windows.length === 0) {
+              listWindows.setAttribute("data-state", "empty");
+              const emptyWin = document.createElement("div");
+              emptyWin.className = "state-banner";
+              emptyWin.setAttribute("data-state", "empty");
+              emptyWin.textContent = "No open Niri windows found.";
+              listWindows.appendChild(emptyWin);
+            } else {
+              listWindows.setAttribute("data-state", "ready");
+              windows.forEach(function (w) {
+                const btn = document.createElement("button");
+                btn.type = "button";
+                btn.className = "target-btn";
+                const tag = "window:" + w.id;
+                btn.setAttribute("data-active", currentCastTarget === tag ? "true" : "false");
+
+                const top = document.createElement("div");
+                top.className = "target-btn-top";
+                const title = document.createElement("span");
+                title.className = "target-title";
+                title.textContent = w.title || w.app_id || ("Window #" + w.id);
+                const meta = document.createElement("span");
+                meta.className = "target-tag";
+                meta.textContent = (w.app_id || "app") + (w.is_focused ? " | Focused" : "");
+                top.appendChild(title);
+                top.appendChild(meta);
+                btn.appendChild(top);
+
+                btn.addEventListener("click", function () {
+                  sendNiriCast({ target: "window", id: w.id });
+                });
+                listWindows.appendChild(btn);
+              });
+            }
+          })
+          .catch(function (err) {
+            setBanner(targetsState, "error", "Could not query Niri windows (" + err.message + "). Click Refresh Sources to retry.");
+          });
+      }
+
+      btnGaming.addEventListener("click", function () { setProfile("gaming"); });
+      btnCinema.addEventListener("click", function () { setProfile("cinema"); });
+      btnFps30.addEventListener("click", function () { setFPS(30); });
+      btnFps60.addEventListener("click", function () { setFPS(60); });
+
+      btnCastMonitor.addEventListener("click", function () { sendNiriCast({ target: "monitor" }); });
+      btnCastWindow.addEventListener("click", function () { sendNiriCast({ target: "window" }); });
+      btnCastClear.addEventListener("click", function () { sendNiriCast({ target: "clear" }); });
+      btnRefreshTargets.addEventListener("click", function () { fetchTargets(); });
+
+      fetchStatus().then(fetchTargets);
+      setInterval(fetchStatus, 3000);
+    })();
+  </script>
+</body>
+</html>
