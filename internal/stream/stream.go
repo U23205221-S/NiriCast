@@ -98,9 +98,12 @@ func BuildPipelineSpec(cfg Config) (string, error) {
 		h264Profile = "main"
 	}
 
-	// No rigid caps after pipewiresrc: Niri offers variable framerate and DRM format modifiers,
-	// and a fixed DMABuf/framerate filter makes negotiation fail with "not-negotiated".
-	// vapostproc accepts DMABuf and system memory, then hands VAMemory to the encoder.
+	// Niri only offers BGRx as DMA-BUF. Chain verified against a live Niri session on Intel:
+	//  - Request format=DMA_DRM with an explicit modifier list. Compressed Intel modifiers
+	//    (0x...6 and 0x...8, CCS) are left out on purpose: they negotiate but fail to import
+	//    in glupload ("Failed to upload buffer").
+	//  - glupload imports the DMA-BUF into GL, glcolorconvert makes NV12 on the GPU.
+	const dmabufCaps = `video/x-raw(memory:DMABuf),format=DMA_DRM,drm-format={ "XR24:0x0", "XR24:0x0100000000000001", "XR24:0x0100000000000002" }`
 	const srcQueue = "queue leaky=downstream max-size-buffers=2 max-size-bytes=0 max-size-time=0"
 
 	var videoChain string
@@ -113,18 +116,18 @@ func BuildPipelineSpec(cfg Config) (string, error) {
 			keyInt = 120
 		}
 		videoChain = fmt.Sprintf(
-			"%s ! %s ! vapostproc ! video/x-raw(memory:VAMemory),format=NV12 ! vah264enc rate-control=cbr bitrate=%d key-int-max=%d b-frames=0 num-slices=4 target-usage=%d",
-			src, srcQueue, bitrate, keyInt, targetUsage,
+			"%s ! %s ! %s ! glupload ! glcolorconvert ! video/x-raw(memory:GLMemory),format=NV12 ! gldownload ! vapostproc ! video/x-raw(memory:VAMemory),format=NV12 ! vah264enc rate-control=cbr bitrate=%d key-int-max=%d b-frames=0 num-slices=4 target-usage=%d",
+			src, dmabufCaps, srcQueue, bitrate, keyInt, targetUsage,
 		)
 	case EncoderNVENC:
 		videoChain = fmt.Sprintf(
-			"%s ! %s ! videoconvert ! nvh264enc rc-mode=cbr bitrate=%d zerolatency=true gop-size=60 bframes=0 preset=low-latency-hq",
-			src, srcQueue, bitrate,
+			"%s ! %s ! %s ! glupload ! glcolorconvert ! gldownload ! videoconvert ! nvh264enc rc-mode=cbr bitrate=%d zerolatency=true gop-size=60 bframes=0 preset=low-latency-hq",
+			src, dmabufCaps, srcQueue, bitrate,
 		)
 	default:
 		videoChain = fmt.Sprintf(
-			"%s ! %s ! videoconvert ! x264enc tune=zerolatency speed-preset=ultrafast bitrate=%d key-int-max=60 bframes=0 sliced-threads=true",
-			src, srcQueue, bitrate,
+			"%s ! %s ! %s ! glupload ! glcolorconvert ! gldownload ! videoconvert ! x264enc tune=zerolatency speed-preset=ultrafast bitrate=%d key-int-max=60 bframes=0 sliced-threads=true",
+			src, dmabufCaps, srcQueue, bitrate,
 		)
 	}
 

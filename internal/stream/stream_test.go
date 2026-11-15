@@ -59,7 +59,10 @@ func TestBuildPipelineSpec(t *testing.T) {
 			},
 			wantContains: []string{
 				"pipewiresrc path=42",
+				"video/x-raw(memory:DMABuf),format=DMA_DRM",
+				"XR24:0x0100000000000002",
 				"queue leaky=downstream",
+				"glupload ! glcolorconvert ! video/x-raw(memory:GLMemory),format=NV12 ! gldownload",
 				"vapostproc ! video/x-raw(memory:VAMemory),format=NV12",
 				"vah264enc",
 				"b-frames=0",
@@ -67,7 +70,8 @@ func TestBuildPipelineSpec(t *testing.T) {
 				"aggregate-mode=zero-latency",
 			},
 			wantAbsent: []string{
-				"memory:DMABuf",
+				"XR24:0x0100000000000006",
+				"XR24:0x0100000000000008",
 				"framerate=",
 			},
 		},
