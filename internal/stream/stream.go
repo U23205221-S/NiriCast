@@ -88,9 +88,9 @@ func BuildPipelineSpec(cfg Config) (string, error) {
 	}
 	bitrate := cfg.EffectiveBitrateKbps()
 
-	src := fmt.Sprintf("pipewiresrc name=pwsrc path=%d do-timestamp=true keepalive-time=16 resend-last=true", cfg.NodeID)
+	src := fmt.Sprintf("pipewiresrc name=pwsrc path=%d do-timestamp=true min-buffers=8", cfg.NodeID)
 	if cfg.PipeWireFD > 0 {
-		src = fmt.Sprintf("pipewiresrc name=pwsrc fd=%d path=%d do-timestamp=true keepalive-time=16 resend-last=true", cfg.PipeWireFD, cfg.NodeID)
+		src = fmt.Sprintf("pipewiresrc name=pwsrc fd=%d path=%d do-timestamp=true min-buffers=8", cfg.PipeWireFD, cfg.NodeID)
 	}
 
 	h264Profile := "constrained-baseline"
@@ -102,9 +102,10 @@ func BuildPipelineSpec(cfg Config) (string, error) {
 	//  - Request format=DMA_DRM with an explicit modifier list. Compressed Intel modifiers
 	//    (0x...6 and 0x...8, CCS) are left out on purpose: they negotiate but fail to import
 	//    in glupload ("Failed to upload buffer").
-	//  - glupload imports the DMA-BUF into GL, glcolorconvert makes NV12 on the GPU.
+	//  - glupload + glcolorconvert + gldownload run immediately after pipewiresrc so the
+	//    PipeWire DMA-BUF is released back to Niri's pool before the leaky queue.
 	const dmabufCaps = `video/x-raw(memory:DMABuf),format=DMA_DRM,drm-format={ "XR24:0x0", "XR24:0x0100000000000001", "XR24:0x0100000000000002" }`
-	const srcQueue = "queue leaky=downstream max-size-buffers=2 max-size-bytes=0 max-size-time=0"
+	const postDownloadQueue = "queue leaky=downstream max-size-buffers=1 max-size-bytes=0 max-size-time=0"
 
 	var videoChain string
 	switch encoder {
@@ -116,18 +117,18 @@ func BuildPipelineSpec(cfg Config) (string, error) {
 			keyInt = 60
 		}
 		videoChain = fmt.Sprintf(
-			"%s ! %s ! %s ! glupload ! glcolorconvert ! video/x-raw(memory:GLMemory),format=NV12 ! gldownload ! vapostproc ! video/x-raw(memory:VAMemory),format=NV12 ! vah264enc rate-control=cbr bitrate=%d key-int-max=%d b-frames=0 num-slices=4 target-usage=%d",
-			src, dmabufCaps, srcQueue, bitrate, keyInt, targetUsage,
+			"%s ! %s ! glupload ! glcolorconvert ! video/x-raw(memory:GLMemory),format=NV12 ! gldownload ! %s ! vapostproc ! video/x-raw(memory:VAMemory),format=NV12 ! vah264enc rate-control=cbr bitrate=%d key-int-max=%d b-frames=0 num-slices=4 target-usage=%d",
+			src, dmabufCaps, postDownloadQueue, bitrate, keyInt, targetUsage,
 		)
 	case EncoderNVENC:
 		videoChain = fmt.Sprintf(
-			"%s ! %s ! %s ! glupload ! glcolorconvert ! gldownload ! videoconvert ! nvh264enc rc-mode=cbr bitrate=%d zerolatency=true gop-size=30 bframes=0 preset=low-latency-hq",
-			src, dmabufCaps, srcQueue, bitrate,
+			"%s ! %s ! glupload ! glcolorconvert ! gldownload ! %s ! videoconvert ! nvh264enc rc-mode=cbr bitrate=%d zerolatency=true gop-size=30 bframes=0 preset=low-latency-hq",
+			src, dmabufCaps, postDownloadQueue, bitrate,
 		)
 	default:
 		videoChain = fmt.Sprintf(
-			"%s ! %s ! %s ! glupload ! glcolorconvert ! gldownload ! videoconvert ! x264enc tune=zerolatency speed-preset=ultrafast bitrate=%d key-int-max=30 bframes=0 sliced-threads=true",
-			src, dmabufCaps, srcQueue, bitrate,
+			"%s ! %s ! glupload ! glcolorconvert ! gldownload ! %s ! videoconvert ! x264enc tune=zerolatency speed-preset=ultrafast bitrate=%d key-int-max=30 bframes=0 sliced-threads=true",
+			src, dmabufCaps, postDownloadQueue, bitrate,
 		)
 	}
 

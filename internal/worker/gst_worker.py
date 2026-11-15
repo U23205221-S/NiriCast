@@ -220,8 +220,12 @@ class WebRTCSession:
 
     def stop(self):
         if self.pipeline:
+            bus = self.pipeline.get_bus()
+            if bus:
+                bus.remove_signal_watch()
             self.pipeline.set_state(Gst.State.NULL)
             self.pipeline = None
+            self.webrtc = None
 
     def _on_bus_error(self, _bus, msg):
         err, debug = msg.parse_error()
@@ -290,8 +294,9 @@ def main():
         ctype = cmd.get("type")
         peer_id = cmd.get("peer_id", "default")
         if ctype == "create_offer":
-            if peer_id in peers:
-                peers[peer_id].stop()
+            for old_id, old_sess in list(peers.items()):
+                old_sess.stop()
+                del peers[old_id]
             spec = cmd.get("pipeline_spec")
             try:
                 sess = WebRTCSession(peer_id, spec)

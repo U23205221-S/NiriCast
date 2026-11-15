@@ -92,6 +92,9 @@
     closePeer();
     pc = new RTCPeerConnection({ iceServers: [] });
     pc.ontrack = function (ev) {
+      if (ev.receiver && "playoutDelayHint" in ev.receiver) {
+        ev.receiver.playoutDelayHint = 0;
+      }
       video.srcObject = ev.streams[0] || new MediaStream([ev.track]);
       var p = video.play();
       if (p && p.catch) { p.catch(function () { /* autoplay is allowed because the video is muted */ }); }

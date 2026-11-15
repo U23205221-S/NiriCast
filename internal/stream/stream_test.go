@@ -59,11 +59,10 @@ func TestBuildPipelineSpec(t *testing.T) {
 			},
 			wantContains: []string{
 				"pipewiresrc name=pwsrc path=42",
-				"keepalive-time=16",
+				"min-buffers=8",
 				"video/x-raw(memory:DMABuf),format=DMA_DRM",
 				"XR24:0x0100000000000002",
-				"queue leaky=downstream",
-				"glupload ! glcolorconvert ! video/x-raw(memory:GLMemory),format=NV12 ! gldownload",
+				"glupload ! glcolorconvert ! video/x-raw(memory:GLMemory),format=NV12 ! gldownload ! queue leaky=downstream max-size-buffers=1",
 				"vapostproc ! video/x-raw(memory:VAMemory),format=NV12",
 				"vah264enc",
 				"b-frames=0",
@@ -75,6 +74,8 @@ func TestBuildPipelineSpec(t *testing.T) {
 				"XR24:0x0100000000000006",
 				"XR24:0x0100000000000008",
 				"framerate=",
+				"resend-last=true",
+				"keepalive-time=",
 			},
 		},
 		{
