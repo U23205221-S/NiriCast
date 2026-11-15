@@ -1,0 +1,47 @@
+package web_test
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/renzosandovalmio/niricast/internal/web"
+)
+
+func TestViewerHTML(t *testing.T) {
+	html := string(web.ViewerHTML())
+
+	required := []struct {
+		name string
+		want string
+	}{
+		{"WebSocket signaling endpoint", `"/ws"`},
+		{"standard fullscreen request", "requestFullscreen"},
+		{"WebKit prefixed fullscreen for older Tizen/webOS", "webkitRequestFullscreen"},
+		{"iOS style video fullscreen fallback", "webkitEnterFullscreen"},
+		{"profile switch endpoint", "/api/profile"},
+		{"autoplay without audio gate", "playsinline"},
+		{"loading state", `data-state="connecting"`},
+		{"error state", `data-state="error"`},
+		{"empty state", `data-state="waiting"`},
+		{"visible keyboard focus style", ":focus-visible"},
+	}
+	for _, tt := range required {
+		t.Run(tt.name, func(t *testing.T) {
+			if !strings.Contains(html, tt.want) {
+				t.Fatalf("viewer HTML missing %q", tt.want)
+			}
+		})
+	}
+
+	t.Run("contains no em dash character", func(t *testing.T) {
+		if strings.ContainsRune(html, '\u2014') {
+			t.Fatal("viewer HTML must not contain an em dash")
+		}
+	})
+
+	t.Run("does not remove focus outline without replacement", func(t *testing.T) {
+		if strings.Contains(html, "outline: none") || strings.Contains(html, "outline:none") {
+			t.Fatal("viewer HTML must not disable focus outlines")
+		}
+	})
+}

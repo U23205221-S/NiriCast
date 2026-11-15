@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>niricast</title>
+<!-- Draft without design direction: ENERGY 1 / RHYTHM 1 / MOTION 1. Two colors: black and white, one accent for the active control. -->
+<style>
+  :root {
+    --bg: #000000;
+    --fg: #f2f2f2;
+    --muted: #b8b8b8;
+    --panel: #161616;
+    --accent: #ffb000;
+    --danger: #ff6b5e;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font-family: system-ui, "Segoe UI", Roboto, Arial, sans-serif; overflow: hidden; }
+  video { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contain; background: var(--bg); }
+  #status { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 32px; text-align: center; background: var(--bg); }
+  #status[hidden] { display: none; }
+  #status h1 { margin: 0; font-size: 40px; font-weight: 600; }
+  #status p { margin: 0; max-width: 40ch; font-size: 24px; line-height: 1.4; color: var(--muted); }
+  [data-state="error"] h1 { color: var(--danger); }
+  [data-state="waiting"] p { color: var(--fg); }
+  #bar { position: fixed; left: 0; right: 0; bottom: 0; display: flex; gap: 16px; justify-content: center; padding: 20px; background: var(--panel); transition: opacity 0.2s; }
+  #bar.idle { opacity: 0; pointer-events: none; }
+  button { min-width: 160px; min-height: 56px; padding: 0 24px; font: inherit; font-size: 22px; color: var(--fg); background: var(--bg); border: 2px solid var(--muted); border-radius: 6px; cursor: pointer; }
+  button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+  button:focus-visible { outline: 4px solid var(--accent); outline-offset: 3px; }
+  #meta { position: fixed; top: 12px; right: 16px; font-size: 18px; color: var(--muted); }
+</style>
+</head>
+<body>
+<video id="video" autoplay playsinline muted></video>
+
+<section id="status" data-state="connecting" role="status" aria-live="polite">
+  <h1 id="status-title">Connecting</h1>
+  <p id="status-text">Opening the signaling channel to the laptop.</p>
+</section>
+
+<div id="meta" aria-live="polite"></div>
+
+<nav id="bar" aria-label="Stream controls">
+  <button id="btn-gaming" type="button" aria-pressed="true">Gaming 60 fps</button>
+  <button id="btn-cinema" type="button" aria-pressed="false">Cinema 4K</button>
+  <button id="btn-full" type="button">Fullscreen</button>
+</nav>
+
+<script>
+(function () {
+  "use strict";
+  var video = document.getElementById("video");
+  var status = document.getElementById("status");
+  var title = document.getElementById("status-title");
+  var text = document.getElementById("status-text");
+  var meta = document.getElementById("meta");
+  var bar = document.getElementById("bar");
+  var btnGaming = document.getElementById("btn-gaming");
+  var btnCinema = document.getElementById("btn-cinema");
+  var btnFull = document.getElementById("btn-full");
+
+  var ws = null;
+  var pc = null;
+  var retryTimer = null;
+  var idleTimer = null;
+
+  function setState(state, heading, body) {
+    status.setAttribute("data-state", state);
+    title.textContent = heading;
+    text.textContent = body;
+    status.hidden = (state === "playing");
+  }
+
+  function send(obj) {
+    if (ws && ws.readyState === 1) { ws.send(JSON.stringify(obj)); }
+  }
+
+  function closePeer() {
+    if (pc) { pc.close(); pc = null; }
+    video.srcObject = null;
+  }
+
+  function scheduleRetry(reason) {
+    closePeer();
+    setState("error", "Connection lost", reason + " Retrying in 3 seconds.");
+    clearTimeout(retryTimer);
+    retryTimer = setTimeout(connect, 3000);
+  }
+
+  function onOffer(msg) {
+    closePeer();
+    pc = new RTCPeerConnection({ iceServers: [] });
+    pc.ontrack = function (ev) {
+      video.srcObject = ev.streams[0] || new MediaStream([ev.track]);
+      var p = video.play();
+      if (p && p.catch) { p.catch(function () { /* autoplay is allowed because the video is muted */ }); }
+      setState("playing", "", "");
+    };
+    pc.onicecandidate = function (ev) {
+      if (ev.candidate) {
+        send({ type: "ice", candidate: ev.candidate.candidate, sdpMLineIndex: ev.candidate.sdpMLineIndex || 0 });
+      }
+    };
+    pc.onconnectionstatechange = function () {
+      if (pc && (pc.connectionState === "failed" || pc.connectionState === "disconnected")) {
+        scheduleRetry("The video link dropped.");
+      }
+    };
+    pc.setRemoteDescription({ type: "offer", sdp: msg.sdp })
+      .then(function () { return pc.createAnswer(); })
+      .then(function (answer) {
+        return pc.setLocalDescription(answer).then(function () {
+          send({ type: "answer", sdp: answer.sdp });
+        });
+      })
+      .catch(function (err) { scheduleRetry("Negotiation failed: " + err.message + "."); });
+  }
+
+  function connect() {
+    clearTimeout(retryTimer);
+    setState("connecting", "Connecting", "Opening the signaling channel to the laptop.");
+    var proto = location.protocol === "https:" ? "wss://" : "ws://";
+    ws = new WebSocket(proto + location.host + "/ws");
+    ws.onopen = function () {
+      setState("waiting", "Waiting for the laptop", "Approve the screen share prompt on the laptop. This page starts by itself.");
+      send({ type: "create_offer" });
+    };
+    ws.onmessage = function (ev) {
+      var msg;
+      try { msg = JSON.parse(ev.data); } catch (e) { return; }
+      if (msg.type === "offer") { onOffer(msg); }
+      else if (msg.type === "ice" && pc) {
+        pc.addIceCandidate({ candidate: msg.candidate, sdpMLineIndex: msg.sdpMLineIndex || 0 }).catch(function () {});
+      } else if (msg.type === "error") {
+        setState("error", "Stream error", msg.error || "The laptop reported an error.");
+      }
+    };
+    ws.onclose = function () { scheduleRetry("The laptop closed the signaling channel."); };
+  }
+
+  function requestFull() {
+    var el = document.documentElement;
+    var fn = el.requestFullscreen || el.webkitRequestFullscreen || el.webkitRequestFullScreen || el.mozRequestFullScreen || el.msRequestFullscreen;
+    if (fn) { fn.call(el); return; }
+    if (video.webkitEnterFullscreen) { video.webkitEnterFullscreen(); }
+  }
+
+  function exitFull() {
+    var fn = document.exitFullscreen || document.webkitExitFullscreen || document.mozCancelFullScreen || document.msExitFullscreen;
+    if (fn) { fn.call(document); }
+  }
+
+  function isFull() {
+    return !!(document.fullscreenElement || document.webkitFullscreenElement || document.mozFullScreenElement || document.msFullscreenElement);
+  }
+
+  function setProfile(name) {
+    fetch("/api/profile", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ profile: name }) })
+      .then(function (r) { if (!r.ok) { throw new Error("HTTP " + r.status); } return r.json(); })
+      .then(function (st) {
+        btnGaming.setAttribute("aria-pressed", String(st.profile === "gaming"));
+        btnCinema.setAttribute("aria-pressed", String(st.profile === "cinema"));
+        meta.textContent = st.profile + " " + Math.round(st.bitrate_kbps / 1000) + " Mbps " + st.encoder;
+        send({ type: "create_offer" });
+      })
+      .catch(function (err) { setState("error", "Profile change failed", err.message + "."); });
+  }
+
+  // A paused video after leaving fullscreen is resumed, as Smart TV browsers often stop playback there.
+  function resumeIfPaused() {
+    setTimeout(function () { if (video.srcObject && video.paused) { video.play().catch(function () {}); } }, 150);
+  }
+  ["fullscreenchange", "webkitfullscreenchange", "mozfullscreenchange", "MSFullscreenChange"].forEach(function (n) {
+    document.addEventListener(n, resumeIfPaused);
+  });
+  video.addEventListener("webkitendfullscreen", resumeIfPaused);
+
+  function wake() {
+    bar.classList.remove("idle");
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(function () {
+      if (!bar.contains(document.activeElement) || status.hidden) { bar.classList.add("idle"); }
+    }, 5000);
+  }
+  ["mousemove", "keydown", "click"].forEach(function (n) { document.addEventListener(n, wake); });
+
+  btnGaming.addEventListener("click", function () { setProfile("gaming"); });
+  btnCinema.addEventListener("click", function () { setProfile("cinema"); });
+  btnFull.addEventListener("click", function () { if (isFull()) { exitFull(); } else { requestFull(); } });
+
+  fetch("/api/status").then(function (r) { return r.json(); }).then(function (st) {
+    btnGaming.setAttribute("aria-pressed", String(st.profile === "gaming"));
+    btnCinema.setAttribute("aria-pressed", String(st.profile === "cinema"));
+    meta.textContent = st.profile + " " + Math.round(st.bitrate_kbps / 1000) + " Mbps " + st.encoder;
+  }).catch(function () {});
+
+  btnGaming.focus();
+  wake();
+  connect();
+}());
+</script>
+</body>
+</html>
