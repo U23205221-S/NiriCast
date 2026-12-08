@@ -1,17 +1,50 @@
 package server
 
 import (
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
+	"math/big"
+	"net"
 	"net/http"
+	"net/url"
+	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
+	"github.com/renzosandovalmio/niricast/internal/audio"
 	"github.com/renzosandovalmio/niricast/internal/niri"
 	"github.com/renzosandovalmio/niricast/internal/qr"
 	"github.com/renzosandovalmio/niricast/internal/stream"
 	"github.com/renzosandovalmio/niricast/internal/worker"
 )
+
+const (
+	sessionCookieName = "niricast_session"
+	maxPairFailures   = 5
+	pairFailWindow    = 30 * time.Second
+)
+
+// GeneratePIN returns a cryptographically random 4-digit pairing PIN.
+func GeneratePIN() (string, error) {
+	n, err := rand.Int(rand.Reader, big.NewInt(10000))
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%04d", n.Int64()), nil
+}
+
+func generateSessionToken() string {
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		return fmt.Sprintf("fallback-%d", time.Now().UnixNano())
+	}
+	return hex.EncodeToString(buf)
+}
 
 // Options configures the HTTP + WebSocket signaling server.
 type Options struct {
@@ -21,6 +54,8 @@ type Options struct {
 	Encoder         stream.EncoderType
 	Profile         stream.Profile
 	FPS             int
+	PairingPIN      string
+	Audio           *audio.Controller
 	Niri            *niri.Controller
 	Worker          *worker.Supervisor
 	OnProfileChange func(stream.Profile) error
@@ -38,6 +73,8 @@ type StatusResponse struct {
 	ConnectedPeers int      `json:"connected_peers"`
 	CastTarget     string   `json:"cast_target,omitempty"`
 	LANURLs        []string `json:"lan_urls,omitempty"`
+	PairingPIN     string   `json:"pairing_pin,omitempty"`
+	TVAudioOnly    bool     `json:"tv_audio_only"`
 }
 
 // NiriTargetsResponse is returned by GET /api/niri/targets.
@@ -46,15 +83,24 @@ type NiriTargetsResponse struct {
 	Outputs []niri.Output `json:"outputs"`
 }
 
+type failBucket struct {
+	count int
+	until time.Time
+}
+
 // Server coordinates Smart TV browser viewers, WebRTC signaling, and niri dynamic cast actions.
 type Server struct {
 	mu              sync.Mutex
 	opts            Options
+	pairingPIN      string
+	sessionToken    string
+	pairFailures    map[string]*failBucket
 	portalReady     bool
 	nodeID          uint32
 	castTarget      string
 	peerSeq         atomic.Uint64
 	peers           map[string]*WSConn
+	pendingOffers   map[string]bool
 	onProfileChange func(stream.Profile) error
 	onFPSChange     func(int) error
 }
@@ -72,8 +118,12 @@ func New(opts Options) *Server {
 	}
 	s := &Server{
 		opts:            opts,
+		pairingPIN:      strings.TrimSpace(opts.PairingPIN),
+		sessionToken:    generateSessionToken(),
+		pairFailures:    make(map[string]*failBucket),
 		castTarget:      "monitor",
 		peers:           make(map[string]*WSConn),
+		pendingOffers:   make(map[string]bool),
 		onProfileChange: opts.OnProfileChange,
 		onFPSChange:     opts.OnFPSChange,
 	}
@@ -83,19 +133,190 @@ func New(opts Options) *Server {
 	return s
 }
 
-// Handler returns the HTTP handler for the server.
+// PortalReady reports whether the ScreenCast portal has emitted a ready PipeWire node.
+func (s *Server) PortalReady() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.portalReady
+}
+
+// Handler returns the full HTTP handler for the loopback listener (laptop control panel + viewer).
+// Control and Niri endpoints enforce loopback-only checks as defense in depth.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("/", s.handleIndex)
-	mux.HandleFunc("/control", s.handleControl)
-	mux.HandleFunc("/ws", s.handleWS)
-	mux.HandleFunc("/api/status", s.handleStatus)
-	mux.HandleFunc("/api/profile", s.handleProfile)
-	mux.HandleFunc("/api/fps", s.handleFPS)
-	mux.HandleFunc("/api/niri", s.handleNiri)
-	mux.HandleFunc("/api/niri/targets", s.handleNiriTargets)
-	mux.HandleFunc("/api/qr.svg", s.handleQR)
+	s.registerViewerRoutes(mux)
+	mux.HandleFunc("/control", s.requireLoopback(s.handleControl))
+	mux.HandleFunc("/api/niri", s.requireLoopback(s.requireSameOrigin(s.handleNiri)))
+	mux.HandleFunc("/api/niri/targets", s.requireLoopback(s.handleNiriTargets))
+	mux.HandleFunc("/api/niri/move", s.requireLoopback(s.requireSameOrigin(s.handleNiriMove)))
+	mux.HandleFunc("/api/niri/extended", s.requireLoopback(s.requireSameOrigin(s.handleNiriExtended)))
+	mux.HandleFunc("/api/portal/reset", s.requireLoopback(s.requireSameOrigin(s.handlePortalReset)))
+	mux.HandleFunc("/api/audio/tv-only", s.requireLoopback(s.requireSameOrigin(s.handleTVAudioOnly)))
+	mux.HandleFunc("/api/qr.svg", s.requireLoopback(s.handleQR))
 	return mux
+}
+
+// ViewerHandler returns the restricted HTTP handler for the LAN listener (Smart TV viewer only).
+// Control panel and Niri window-management endpoints are never mounted on this handler.
+func (s *Server) ViewerHandler() http.Handler {
+	mux := http.NewServeMux()
+	s.registerViewerRoutes(mux)
+	return mux
+}
+
+func (s *Server) registerViewerRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("/", s.handleIndex)
+	mux.HandleFunc("/api/pair", s.requireSameOrigin(s.handlePair))
+	mux.HandleFunc("/ws", s.requireSameOrigin(s.requirePaired(s.handleWS)))
+	mux.HandleFunc("/api/status", s.requirePaired(s.handleStatus))
+	mux.HandleFunc("/api/profile", s.requireSameOrigin(s.requirePaired(s.handleProfile)))
+	mux.HandleFunc("/api/fps", s.requireSameOrigin(s.requirePaired(s.handleFPS)))
+}
+
+func isLoopbackRequest(r *http.Request) bool {
+	host := clientIP(r)
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+func clientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr))
+	if err != nil {
+		return strings.Trim(strings.TrimSpace(r.RemoteAddr), "[]")
+	}
+	return strings.Trim(host, "[]")
+}
+
+func isSameOriginRequest(r *http.Request) bool {
+	if strings.EqualFold(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")), "cross-site") {
+		return false
+	}
+	origin := strings.TrimSpace(r.Header.Get("Origin"))
+	if origin == "" {
+		return true
+	}
+	parsed, err := url.Parse(origin)
+	if err != nil || parsed.Host == "" || r.Host == "" {
+		return false
+	}
+	return strings.EqualFold(parsed.Host, r.Host)
+}
+
+func (s *Server) requireSameOrigin(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !isSameOriginRequest(r) {
+			http.Error(w, "forbidden: cross-origin request rejected", http.StatusForbidden)
+			return
+		}
+		next(w, r)
+	}
+}
+
+func (s *Server) requireLoopback(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !isLoopbackRequest(r) {
+			http.Error(w, "forbidden: control endpoints are localhost-only", http.StatusForbidden)
+			return
+		}
+		next(w, r)
+	}
+}
+
+func (s *Server) isPairedRequest(r *http.Request) bool {
+	if s.pairingPIN == "" || isLoopbackRequest(r) {
+		return true
+	}
+	if cookie, err := r.Cookie(sessionCookieName); err == nil {
+		if subtle.ConstantTimeCompare([]byte(cookie.Value), []byte(s.sessionToken)) == 1 {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) requirePaired(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !s.isPairedRequest(r) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "pairing_required"})
+			return
+		}
+		next(w, r)
+	}
+}
+
+func (s *Server) handlePair(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if s.pairingPIN == "" {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
+		return
+	}
+
+	var req struct {
+		PIN string `json:"pin"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1024)).Decode(&req); err != nil {
+		http.Error(w, "invalid json", http.StatusBadRequest)
+		return
+	}
+	pin := strings.TrimSpace(req.PIN)
+
+	ip := clientIP(r)
+	now := time.Now()
+
+	// Perform rate-limit check, constant-time PIN comparison, and counter update atomically
+	// under a single lock acquisition to prevent concurrent TOCTOU brute-force bursts.
+	s.mu.Lock()
+	if len(s.pairFailures) > 32 {
+		for k, b := range s.pairFailures {
+			if now.After(b.until) {
+				delete(s.pairFailures, k)
+			}
+		}
+	}
+	bucket := s.pairFailures[ip]
+	if bucket != nil {
+		if now.After(bucket.until) {
+			delete(s.pairFailures, ip)
+			bucket = nil
+		} else if bucket.count >= maxPairFailures {
+			s.mu.Unlock()
+			w.Header().Set("Retry-After", "30")
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "too_many_attempts"})
+			return
+		}
+	}
+	if subtle.ConstantTimeCompare([]byte(pin), []byte(s.pairingPIN)) != 1 {
+		if bucket == nil {
+			s.pairFailures[ip] = &failBucket{count: 1, until: now.Add(pairFailWindow)}
+		} else {
+			bucket.count++
+		}
+		s.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnauthorized)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid_pin"})
+		return
+	}
+	delete(s.pairFailures, ip)
+	s.mu.Unlock()
+
+	http.SetCookie(w, &http.Cookie{
+		Name:     sessionCookieName,
+		Value:    s.sessionToken,
+		Path:     "/",
+		HttpOnly: true,
+		SameSite: http.SameSiteStrictMode,
+	})
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
 }
 
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
@@ -118,7 +339,7 @@ func (s *Server) handleControl(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(s.opts.ControlHTML)
 }
 
-func (s *Server) handleStatus(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	profile := s.opts.Profile
 	encoder := s.opts.Encoder
@@ -130,9 +351,9 @@ func (s *Server) handleStatus(w http.ResponseWriter, _ *http.Request) {
 	lanURLs := append([]string(nil), s.opts.LANURLs...)
 	s.mu.Unlock()
 
+	tvAudioOnly := s.opts.Audio != nil && s.opts.Audio.Enabled()
 	cfg := stream.Config{Profile: profile, FPS: fps}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(StatusResponse{
+	resp := StatusResponse{
 		Encoder:        string(encoder),
 		Profile:        string(profile),
 		FPS:            cfg.EffectiveFPS(),
@@ -142,7 +363,13 @@ func (s *Server) handleStatus(w http.ResponseWriter, _ *http.Request) {
 		ConnectedPeers: peerCount,
 		CastTarget:     castTarget,
 		LANURLs:        lanURLs,
-	})
+		TVAudioOnly:    tvAudioOnly,
+	}
+	if isLoopbackRequest(r) {
+		resp.PairingPIN = s.pairingPIN
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(resp)
 }
 
 func (s *Server) handleProfile(w http.ResponseWriter, r *http.Request) {
@@ -184,6 +411,7 @@ func (s *Server) handleProfile(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	s.renegotiatePeers()
 	s.handleStatus(w, r)
 }
 
@@ -219,7 +447,25 @@ func (s *Server) handleFPS(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	s.renegotiatePeers()
 	s.handleStatus(w, r)
+}
+
+func (s *Server) renegotiatePeers() {
+	s.mu.Lock()
+	ready := s.portalReady
+	wrk := s.opts.Worker
+	var peerIDs []string
+	if ready && wrk != nil {
+		for pid := range s.peers {
+			peerIDs = append(peerIDs, pid)
+		}
+	}
+	s.mu.Unlock()
+
+	for _, pid := range peerIDs {
+		_ = wrk.Send(worker.Command{Type: "create_offer", PeerID: pid})
+	}
 }
 
 func (s *Server) handleNiri(w http.ResponseWriter, r *http.Request) {
@@ -307,6 +553,164 @@ func (s *Server) handleNiriTargets(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (s *Server) handleNiriMove(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if s.opts.Niri == nil {
+		http.Error(w, "niri controller not configured", http.StatusServiceUnavailable)
+		return
+	}
+	var req struct {
+		ID     uint64 `json:"id"`
+		Output string `json:"output"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "invalid json", http.StatusBadRequest)
+		return
+	}
+	if req.Output == "" {
+		http.Error(w, "output is required", http.StatusBadRequest)
+		return
+	}
+	if err := s.opts.Niri.MoveWindowToMonitor(r.Context(), req.ID, req.Output); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
+}
+
+func (s *Server) handleNiriExtended(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if s.opts.Niri == nil {
+		http.Error(w, "niri controller not configured", http.StatusServiceUnavailable)
+		return
+	}
+	var req struct {
+		Enabled bool   `json:"enabled"`
+		Output  string `json:"output"`
+		Mode    string `json:"mode"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "invalid json", http.StatusBadRequest)
+		return
+	}
+	if req.Output == "" {
+		req.Output = "Virtual-1"
+	}
+	if req.Mode == "" {
+		req.Mode = "1920x1080@60.000"
+	}
+
+	var label string
+	if req.Enabled {
+		if err := s.opts.Niri.SetOutputEnabled(r.Context(), req.Output, true); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if err := s.opts.Niri.SetOutputMode(r.Context(), req.Output, req.Mode); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if err := s.opts.Niri.SetDynamicCastMonitorName(r.Context(), req.Output); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		label = fmt.Sprintf("monitor:%s", req.Output)
+	} else {
+		_ = s.opts.Niri.SetDynamicCastMonitor(r.Context())
+		if err := s.opts.Niri.SetOutputEnabled(r.Context(), req.Output, false); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		label = "monitor"
+	}
+
+	s.mu.Lock()
+	s.castTarget = label
+	s.mu.Unlock()
+
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"ok":          true,
+		"enabled":     req.Enabled,
+		"output":      req.Output,
+		"cast_target": label,
+	})
+}
+
+func (s *Server) handlePortalReset(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if s.opts.Worker == nil {
+		http.Error(w, "worker not configured", http.StatusServiceUnavailable)
+		return
+	}
+	s.mu.Lock()
+	s.portalReady = false
+	s.nodeID = 0
+	s.mu.Unlock()
+
+	if err := s.opts.Worker.ResetPortal(); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
+}
+
+func (s *Server) handleTVAudioOnly(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if s.opts.Audio == nil {
+		http.Error(w, "audio controller not configured", http.StatusServiceUnavailable)
+		return
+	}
+	var req struct {
+		Enabled bool `json:"enabled"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1024)).Decode(&req); err != nil {
+		http.Error(w, "invalid json", http.StatusBadRequest)
+		return
+	}
+
+	if req.Enabled {
+		monitor, err := s.opts.Audio.EnableTVOnly(r.Context())
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if s.opts.Worker != nil {
+			s.opts.Worker.SetAudioRouting(true, monitor)
+		}
+	} else {
+		if err := s.opts.Audio.DisableTVOnly(r.Context()); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		s.mu.Lock()
+		isCinema := s.opts.Profile == stream.ProfileCinema
+		wrk := s.opts.Worker
+		s.mu.Unlock()
+		if wrk != nil {
+			wrk.SetAudioRouting(isCinema, "")
+		}
+	}
+
+	s.renegotiatePeers()
+	s.handleStatus(w, r)
+}
+
 func (s *Server) handleQR(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -326,6 +730,16 @@ func (s *Server) handleQR(w http.ResponseWriter, r *http.Request) {
 			scheme = "https"
 		}
 		targetURL = fmt.Sprintf("%s://%s", scheme, r.Host)
+	}
+	if s.pairingPIN != "" {
+		if parsed, err := url.Parse(targetURL); err == nil {
+			q := parsed.Query()
+			if q.Get("pin") == "" {
+				q.Set("pin", s.pairingPIN)
+				parsed.RawQuery = q.Encode()
+				targetURL = parsed.String()
+			}
+		}
 	}
 	svg, err := qr.EncodeSVG(targetURL)
 	if err != nil {
@@ -353,6 +767,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	defer func() {
 		s.mu.Lock()
 		delete(s.peers, peerID)
+		delete(s.pendingOffers, peerID)
 		s.mu.Unlock()
 		if wrk != nil {
 			_ = wrk.Send(worker.Command{Type: "stop_peer", PeerID: peerID})
@@ -365,25 +780,83 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return
 		}
-		var msg worker.Command
-		if err := json.Unmarshal(raw, &msg); err != nil {
+		var incoming struct {
+			Type          string `json:"type"`
+			SDP           string `json:"sdp"`
+			Candidate     string `json:"candidate"`
+			SDPMLineIndex int    `json:"sdpMLineIndex"`
+		}
+		if err := json.Unmarshal(raw, &incoming); err != nil {
 			continue
 		}
-		msg.PeerID = peerID
-		if wrk != nil {
-			_ = wrk.Send(msg)
+		// Allowlist signaling message types and strip privileged fields (such as pipeline_spec or reset_portal).
+		var safeCmd worker.Command
+		switch incoming.Type {
+		case "create_offer":
+			safeCmd = worker.Command{Type: "create_offer", PeerID: peerID}
+		case "answer":
+			safeCmd = worker.Command{Type: "answer", PeerID: peerID, SDP: incoming.SDP}
+		case "ice":
+			safeCmd = worker.Command{Type: "ice", PeerID: peerID, Candidate: incoming.Candidate, SDPMLineIndex: incoming.SDPMLineIndex}
+		default:
+			continue
+		}
+		if !s.dispatchPeerCommand(safeCmd, wrk) {
+			continue
 		}
 	}
 }
 
+func (s *Server) dispatchPeerCommand(msg worker.Command, wrk *worker.Supervisor) bool {
+	var safe worker.Command
+	switch msg.Type {
+	case "create_offer":
+		safe = worker.Command{Type: "create_offer", PeerID: msg.PeerID}
+	case "answer":
+		safe = worker.Command{Type: "answer", PeerID: msg.PeerID, SDP: msg.SDP}
+	case "ice":
+		safe = worker.Command{Type: "ice", PeerID: msg.PeerID, Candidate: msg.Candidate, SDPMLineIndex: msg.SDPMLineIndex}
+	default:
+		return false
+	}
+
+	if safe.Type == "create_offer" {
+		s.mu.Lock()
+		ready := s.portalReady
+		if !ready {
+			s.pendingOffers[safe.PeerID] = true
+		}
+		s.mu.Unlock()
+		if !ready {
+			return false
+		}
+	}
+	if wrk != nil {
+		_ = wrk.Send(safe)
+	}
+	return true
+}
+
 func (s *Server) handleWorkerEvent(ev worker.Event) {
+	var pending []string
 	s.mu.Lock()
 	if ev.Type == "portal_ready" {
 		s.portalReady = true
 		s.nodeID = ev.NodeID
+		for pid := range s.pendingOffers {
+			pending = append(pending, pid)
+		}
+		s.pendingOffers = make(map[string]bool)
 	}
 	peer := s.peers[ev.PeerID]
+	wrk := s.opts.Worker
 	s.mu.Unlock()
+
+	if wrk != nil {
+		for _, pid := range pending {
+			_ = wrk.Send(worker.Command{Type: "create_offer", PeerID: pid})
+		}
+	}
 
 	if peer != nil {
 		data, err := json.Marshal(ev)

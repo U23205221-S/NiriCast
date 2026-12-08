@@ -26,6 +26,12 @@ func TestViewerHTML(t *testing.T) {
 		{"visible keyboard focus style", ":focus-visible"},
 		{"zero playout delay hint to prevent buffer buildup", "playoutDelayHint"},
 		{"manual 30/60 fps selector endpoint", "/api/fps"},
+		{"session PIN pairing endpoint", "/api/pair"},
+		{"single-field numeric PIN input", `inputmode="numeric"`},
+		{"audio mute/unmute toggle", "btn-audio"},
+		{"dedicated audio element separate from video", `<audio id="audio"`},
+		{"accumulates video and audio tracks on MediaStream", "addTrack"},
+		{"live WebRTC stats telemetry", "getStats"},
 	}
 	for _, tt := range required {
 		t.Run(tt.name, func(t *testing.T) {
@@ -61,6 +67,7 @@ func TestControlHTML(t *testing.T) {
 		{"niri action endpoint", "/api/niri"},
 		{"niri targets endpoint", "/api/niri/targets"},
 		{"qr code endpoint", "/api/qr.svg"},
+		{"session PIN display", "pairing-pin"},
 		{"visible keyboard focus style", ":focus-visible"},
 		{"loading state", `data-state="loading"`},
 		{"error state", `data-state="error"`},

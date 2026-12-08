@@ -206,6 +206,31 @@
       color: var(--muted);
     }
 
+    .win-row {
+      display: flex;
+      gap: 8px;
+      align-items: stretch;
+    }
+
+    .win-row .target-btn {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .win-actions {
+      display: flex;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    .mini-btn {
+      min-height: 44px;
+      padding: 6px 10px;
+      font-size: 0.8rem;
+      justify-content: center;
+      white-space: nowrap;
+    }
+
     .target-list {
       display: flex;
       flex-direction: column;
@@ -268,6 +293,15 @@
       font-size: 0.875rem;
       color: var(--fg);
       word-break: break-all;
+    }
+
+    .pin-code {
+      font-size: 1.6rem;
+      font-weight: 700;
+      letter-spacing: 0.3em;
+      text-align: center;
+      color: var(--accent);
+      border-color: var(--accent);
     }
 
     .state-banner {
@@ -343,6 +377,20 @@
         </div>
 
         <div class="field-group">
+          <span class="field-label">Audio Output (Auto-restores on exit)</span>
+          <div class="btn-row">
+            <button id="btn-audio-tv" type="button" aria-pressed="false">
+              <span>TV Audio Only</span>
+              <span class="btn-meta">Mute laptop</span>
+            </button>
+            <button id="btn-audio-laptop" type="button" aria-pressed="true">
+              <span>Laptop Speakers</span>
+              <span class="btn-meta">Default sink</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="field-group">
           <span class="field-label">Current Stream Telemetry</span>
           <div id="telemetry-text" class="state-banner" data-state="ready">
             Bitrate: -- Mbps | Active cast target: monitor
@@ -354,9 +402,12 @@
         <div class="panel-header">
           <div>
             <h2 id="heading-sources" class="panel-title">Niri Dynamic Cast Source</h2>
-            <p class="panel-subtitle">Switch the shared monitor or window on the fly without reconnecting the TV.</p>
+            <p class="panel-subtitle">Switch the shared monitor or window on the fly. Requires selecting <strong>niri Dynamic Cast Target</strong> in the system portal prompt.</p>
           </div>
-          <button id="btn-refresh-targets" type="button">Refresh Sources</button>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button id="btn-reset-portal" type="button">Re-pick Portal Source</button>
+            <button id="btn-refresh-targets" type="button">Refresh Sources</button>
+          </div>
         </div>
 
         <div class="field-group">
@@ -373,6 +424,20 @@
             <button id="btn-cast-clear" type="button" data-active="false">
               <span>Pause Stream</span>
               <span class="btn-meta">Blank screen</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="field-group">
+          <span class="field-label">Extended TV Display (Virtual-1)</span>
+          <div class="btn-row">
+            <button id="btn-ext-on" type="button" data-active="false">
+              <span>Extended TV On</span>
+              <span class="btn-meta">1080p60 + cast</span>
+            </button>
+            <button id="btn-ext-off" type="button" data-active="false">
+              <span>Extended TV Off</span>
+              <span class="btn-meta">Back to laptop</span>
             </button>
           </div>
         </div>
@@ -402,9 +467,14 @@
           <img id="qr-img" src="/api/qr.svg" alt="QR code for the Smart TV viewer URL">
         </div>
 
+        <div class="field-group" id="pairing-pin-group" hidden>
+          <span class="field-label">Session PIN (manual TV entry)</span>
+          <code id="pairing-pin" class="url-code pin-code">----</code>
+        </div>
+
         <div class="field-group">
           <label for="select-lan-url" class="field-label">LAN Address</label>
-          <select id="select-lan-url" aria-label="Select LAN address"></select>
+          <select id="select-lan-url" aria-label="Select LAN address" hidden></select>
           <code id="tv-url-display" class="url-code">http://localhost:3131</code>
         </div>
 
@@ -428,11 +498,16 @@
       const btnCinema = document.getElementById("btn-profile-cinema");
       const btnFps30 = document.getElementById("btn-fps-30");
       const btnFps60 = document.getElementById("btn-fps-60");
+      const btnAudioTV = document.getElementById("btn-audio-tv");
+      const btnAudioLaptop = document.getElementById("btn-audio-laptop");
 
       const btnCastMonitor = document.getElementById("btn-cast-monitor");
       const btnCastWindow = document.getElementById("btn-cast-window");
       const btnCastClear = document.getElementById("btn-cast-clear");
       const btnRefreshTargets = document.getElementById("btn-refresh-targets");
+      const btnResetPortal = document.getElementById("btn-reset-portal");
+      const btnExtOn = document.getElementById("btn-ext-on");
+      const btnExtOff = document.getElementById("btn-ext-off");
 
       const targetsState = document.getElementById("targets-state");
       const listOutputs = document.getElementById("list-outputs");
@@ -441,12 +516,16 @@
       const countWindows = document.getElementById("count-windows");
 
       const qrImg = document.getElementById("qr-img");
+      const pairingPinGroup = document.getElementById("pairing-pin-group");
+      const pairingPinEl = document.getElementById("pairing-pin");
       const selectLanUrl = document.getElementById("select-lan-url");
       const tvUrlDisplay = document.getElementById("tv-url-display");
       const btnCopyUrl = document.getElementById("btn-copy-url");
 
       let currentCastTarget = "monitor";
       let selectedLanUrl = "";
+      let primaryOutputName = "eDP-1";
+      let virtualOutputName = "Virtual-1";
 
       function setBanner(el, state, text) {
         if (!text) {
@@ -476,6 +555,10 @@
         btnFps30.setAttribute("aria-pressed", is30 ? "true" : "false");
         btnFps60.setAttribute("aria-pressed", is30 ? "false" : "true");
 
+        const tvAudio = Boolean(st.tv_audio_only);
+        btnAudioTV.setAttribute("aria-pressed", tvAudio ? "true" : "false");
+        btnAudioLaptop.setAttribute("aria-pressed", tvAudio ? "false" : "true");
+
         currentCastTarget = st.cast_target || "monitor";
         btnCastMonitor.setAttribute("data-active", currentCastTarget === "monitor" ? "true" : "false");
         btnCastWindow.setAttribute("data-active", currentCastTarget === "window" ? "true" : "false");
@@ -485,10 +568,18 @@
         telemetryText.textContent =
           "Bitrate: " + mbps + " Mbps | FPS: " + (st.fps || 60) + " | Active target: " + currentCastTarget;
 
+        if (st.pairing_pin) {
+          pairingPinGroup.hidden = false;
+          pairingPinEl.textContent = st.pairing_pin;
+        } else {
+          pairingPinGroup.hidden = true;
+        }
+
         const urls = Array.isArray(st.lan_urls) && st.lan_urls.length > 0
           ? st.lan_urls
           : [window.location.origin];
 
+        selectLanUrl.hidden = urls.length <= 1;
         if (!selectedLanUrl || urls.indexOf(selectedLanUrl) === -1) {
           selectedLanUrl = urls[0];
           selectLanUrl.innerHTML = "";
@@ -560,6 +651,22 @@
           });
       }
 
+      function setTVAudioOnly(enabled) {
+        fetch("/api/audio/tv-only", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ enabled: enabled })
+        })
+          .then(function (r) {
+            if (!r.ok) throw new Error("HTTP " + r.status);
+            return r.json();
+          })
+          .then(renderStatus)
+          .catch(function (err) {
+            setBanner(globalAlert, "error", "Failed to switch audio output: " + err.message);
+          });
+      }
+
       function sendNiriCast(payload) {
         fetch("/api/niri", {
           method: "POST",
@@ -589,6 +696,11 @@
             setBanner(targetsState, "ready", "");
             const outputs = Array.isArray(data.outputs) ? data.outputs : [];
             const windows = Array.isArray(data.windows) ? data.windows : [];
+            const virt = outputs.find(function (o) { return o.name.indexOf("Virtual") === 0; });
+            const prim = outputs.find(function (o) { return o.name.indexOf("Virtual") !== 0; });
+            if (virt) virtualOutputName = virt.name;
+            if (prim) primaryOutputName = prim.name;
+            btnExtOn.setAttribute("data-active", virt && virt.active && currentCastTarget === "monitor:" + virtualOutputName ? "true" : "false");
 
             countOutputs.textContent = String(outputs.length);
             countWindows.textContent = String(windows.length);
@@ -640,6 +752,9 @@
             } else {
               listWindows.setAttribute("data-state", "ready");
               windows.forEach(function (w) {
+                const row = document.createElement("div");
+                row.className = "win-row";
+
                 const btn = document.createElement("button");
                 btn.type = "button";
                 btn.className = "target-btn";
@@ -661,7 +776,33 @@
                 btn.addEventListener("click", function () {
                   sendNiriCast({ target: "window", id: w.id });
                 });
-                listWindows.appendChild(btn);
+
+                const actions = document.createElement("div");
+                actions.className = "win-actions";
+
+                const sendTV = document.createElement("button");
+                sendTV.type = "button";
+                sendTV.className = "mini-btn";
+                sendTV.textContent = "To TV";
+                sendTV.title = "Move window to " + virtualOutputName;
+                sendTV.addEventListener("click", function () {
+                  moveWindowToOutput(w.id, virtualOutputName);
+                });
+
+                const sendLaptop = document.createElement("button");
+                sendLaptop.type = "button";
+                sendLaptop.className = "mini-btn";
+                sendLaptop.textContent = "To Laptop";
+                sendLaptop.title = "Move window to " + primaryOutputName;
+                sendLaptop.addEventListener("click", function () {
+                  moveWindowToOutput(w.id, primaryOutputName);
+                });
+
+                actions.appendChild(sendTV);
+                actions.appendChild(sendLaptop);
+                row.appendChild(btn);
+                row.appendChild(actions);
+                listWindows.appendChild(row);
               });
             }
           })
@@ -674,11 +815,69 @@
       btnCinema.addEventListener("click", function () { setProfile("cinema"); });
       btnFps30.addEventListener("click", function () { setFPS(30); });
       btnFps60.addEventListener("click", function () { setFPS(60); });
+      btnAudioTV.addEventListener("click", function () { setTVAudioOnly(true); });
+      btnAudioLaptop.addEventListener("click", function () { setTVAudioOnly(false); });
 
       btnCastMonitor.addEventListener("click", function () { sendNiriCast({ target: "monitor" }); });
       btnCastWindow.addEventListener("click", function () { sendNiriCast({ target: "window" }); });
+      function moveWindowToOutput(id, output) {
+        fetch("/api/niri/move", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: id, output: output })
+        })
+          .then(function (r) {
+            if (!r.ok) throw new Error("HTTP " + r.status);
+            return r.json();
+          })
+          .then(function () {
+            setBanner(targetsState, "ready", "Moved window #" + id + " to " + output + ".");
+            return fetchTargets();
+          })
+          .catch(function (err) {
+            setBanner(targetsState, "error", "Failed to move window (" + err.message + ").");
+          });
+      }
+
+      function setExtendedTV(enabled) {
+        setBanner(targetsState, "loading", enabled ? "Enabling Virtual-1 (1080p60) and switching cast..." : "Disabling Virtual-1...");
+        fetch("/api/niri/extended", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ enabled: enabled, output: virtualOutputName })
+        })
+          .then(function (r) {
+            if (!r.ok) throw new Error("HTTP " + r.status);
+            return r.json();
+          })
+          .then(function (data) {
+            currentCastTarget = data.cast_target || currentCastTarget;
+            setBanner(targetsState, "ready", enabled ? "Extended TV active on " + data.output + " (1080p60)." : "Extended TV disabled; casting laptop monitor.");
+            return fetchStatus().then(fetchTargets);
+          })
+          .catch(function (err) {
+            setBanner(targetsState, "error", "Extended TV failed (" + err.message + "). Ensure vkms is loaded.");
+          });
+      }
+
       btnCastClear.addEventListener("click", function () { sendNiriCast({ target: "clear" }); });
       btnRefreshTargets.addEventListener("click", function () { fetchTargets(); });
+      btnExtOn.addEventListener("click", function () { setExtendedTV(true); });
+      btnExtOff.addEventListener("click", function () { setExtendedTV(false); });
+      btnResetPortal.addEventListener("click", function () {
+        setBanner(targetsState, "loading", "Opening portal picker... Select 'niri Dynamic Cast Target' in the system dialog.");
+        fetch("/api/portal/reset", { method: "POST" })
+          .then(function (r) {
+            if (!r.ok) throw new Error("HTTP " + r.status);
+            return r.json();
+          })
+          .then(function () {
+            setBanner(targetsState, "ready", "Portal reset. Select 'niri Dynamic Cast Target' in the system dialog, then refresh the TV.");
+          })
+          .catch(function (err) {
+            setBanner(targetsState, "error", "Failed to reset portal (" + err.message + ").");
+          });
+      });
 
       fetchStatus().then(fetchTargets);
       setInterval(fetchStatus, 3000);

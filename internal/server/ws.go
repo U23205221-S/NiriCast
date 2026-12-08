@@ -13,7 +13,10 @@ import (
 	"sync"
 )
 
-const wsGUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+const (
+	wsGUID          = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+	maxWSFrameBytes = 256 * 1024
+)
 
 // WSConn is a minimal RFC 6455 WebSocket connection over the Go standard library.
 type WSConn struct {
@@ -86,6 +89,10 @@ func (c *WSConn) ReadText() ([]byte, error) {
 				return nil, err
 			}
 			length = binary.BigEndian.Uint64(ext)
+		}
+
+		if length > maxWSFrameBytes {
+			return nil, errors.New("websocket frame too large")
 		}
 
 		var maskKey [4]byte

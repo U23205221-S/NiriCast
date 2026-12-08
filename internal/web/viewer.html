@@ -17,35 +17,55 @@
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font-family: system-ui, "Segoe UI", Roboto, Arial, sans-serif; overflow: hidden; }
   video { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contain; background: var(--bg); }
-  #status { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 32px; text-align: center; background: var(--bg); }
-  #status[hidden] { display: none; }
-  #status h1 { margin: 0; font-size: 40px; font-weight: 600; }
-  #status p { margin: 0; max-width: 40ch; font-size: 24px; line-height: 1.4; color: var(--muted); }
+  #status, #pin-gate { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 32px; text-align: center; background: var(--bg); z-index: 2; }
+  #status[hidden], #pin-gate[hidden] { display: none; }
+  #status h1, #pin-gate h1 { margin: 0; font-size: 40px; font-weight: 600; }
+  #status p, #pin-gate p { margin: 0; max-width: 40ch; font-size: 22px; line-height: 1.4; color: var(--muted); }
   [data-state="error"] h1 { color: var(--danger); }
   [data-state="waiting"] p { color: var(--fg); }
-  #bar { position: fixed; left: 0; right: 0; bottom: 0; display: flex; gap: 16px; justify-content: center; padding: 20px; background: var(--panel); transition: opacity 0.2s; }
+  #pin-form { display: flex; flex-direction: column; align-items: stretch; gap: 12px; width: min(360px, 100%); margin-top: 8px; text-align: left; }
+  #pin-form label { font-size: 20px; font-weight: 600; color: var(--fg); }
+  #pin-input { font: inherit; font-size: max(1.75rem, 1em); letter-spacing: 0.35em; text-align: center; min-height: 60px; padding: 12px 16px; color: var(--fg); background: var(--panel); border: 2px solid var(--muted); border-radius: 6px; }
+  #pin-input[aria-invalid="true"] { border-color: var(--danger); }
+  #pin-input:focus-visible { outline: 4px solid var(--accent); outline-offset: 3px; }
+  #pin-help { font-size: 18px; color: var(--muted); }
+  #pin-error { min-height: 1.4em; font-size: 18px; color: var(--danger); }
+  #bar { position: fixed; left: 0; right: 0; bottom: 0; display: flex; flex-wrap: wrap; gap: 14px; justify-content: center; padding: 18px; background: var(--panel); transition: opacity 0.2s; z-index: 1; }
   #bar.idle { opacity: 0; pointer-events: none; }
-  button { min-width: 160px; min-height: 56px; padding: 0 24px; font: inherit; font-size: 22px; color: var(--fg); background: var(--bg); border: 2px solid var(--muted); border-radius: 6px; cursor: pointer; }
+  button { min-width: 148px; min-height: 54px; padding: 0 20px; font: inherit; font-size: 20px; color: var(--fg); background: var(--bg); border: 2px solid var(--muted); border-radius: 6px; cursor: pointer; }
   button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
   button:focus-visible { outline: 4px solid var(--accent); outline-offset: 3px; }
-  #meta { position: fixed; top: 12px; right: 16px; font-size: 18px; color: var(--muted); }
+  #meta { position: fixed; top: 12px; right: 16px; font-size: 16px; color: var(--muted); font-variant-numeric: tabular-nums; z-index: 1; }
 </style>
 </head>
 <body>
 <video id="video" autoplay playsinline muted></video>
+<audio id="audio" autoplay muted></audio>
 
 <section id="status" data-state="connecting" role="status" aria-live="polite">
   <h1 id="status-title">Connecting</h1>
   <p id="status-text">Opening the signaling channel to the laptop.</p>
 </section>
 
+<section id="pin-gate" hidden aria-labelledby="pin-heading">
+  <h1 id="pin-heading">Pair Smart TV</h1>
+  <form id="pin-form" action="/api/pair" method="POST" novalidate>
+    <label for="pin-input">Session PIN (4 digits)</label>
+    <input id="pin-input" name="pin" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{4}" maxlength="4" required autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="done" aria-describedby="pin-help pin-error">
+    <p id="pin-help">Shown in the laptop control panel or terminal.</p>
+    <p id="pin-error" role="status" aria-live="polite"></p>
+    <button id="pin-submit" type="submit">Connect</button>
+  </form>
+</section>
+
 <div id="meta" aria-live="polite"></div>
 
 <nav id="bar" aria-label="Stream controls">
   <button id="btn-gaming" type="button" aria-pressed="true">Gaming</button>
-  <button id="btn-cinema" type="button" aria-pressed="false">Cinema 4K</button>
+  <button id="btn-cinema" type="button" aria-pressed="false">Cinema</button>
   <button id="btn-fps30" type="button" aria-pressed="false">30 fps</button>
   <button id="btn-fps60" type="button" aria-pressed="true">60 fps</button>
+  <button id="btn-audio" type="button" aria-pressed="false">Unmute</button>
   <button id="btn-full" type="button">Fullscreen</button>
 </nav>
 
@@ -53,56 +73,175 @@
 (function () {
   "use strict";
   var video = document.getElementById("video");
+  var audioEl = document.getElementById("audio");
   var status = document.getElementById("status");
   var title = document.getElementById("status-title");
   var text = document.getElementById("status-text");
+  var pinGate = document.getElementById("pin-gate");
+  var pinForm = document.getElementById("pin-form");
+  var pinInput = document.getElementById("pin-input");
+  var pinError = document.getElementById("pin-error");
+  var pinSubmit = document.getElementById("pin-submit");
   var meta = document.getElementById("meta");
   var bar = document.getElementById("bar");
   var btnGaming = document.getElementById("btn-gaming");
   var btnCinema = document.getElementById("btn-cinema");
   var btnFps30 = document.getElementById("btn-fps30");
   var btnFps60 = document.getElementById("btn-fps60");
+  var btnAudio = document.getElementById("btn-audio");
   var btnFull = document.getElementById("btn-full");
 
   var ws = null;
   var pc = null;
+  var videoStream = null;
+  var audioStream = null;
   var retryTimer = null;
   var idleTimer = null;
+  var statsTimer = null;
+  var currentProfile = "gaming";
+  var statusBaseMeta = "";
+  var prevBytes = 0;
+  var prevStatsTs = 0;
 
   function setState(state, heading, body) {
     status.setAttribute("data-state", state);
     title.textContent = heading;
     text.textContent = body;
-    status.hidden = (state === "playing");
+    status.hidden = (state === "playing" || !pinGate.hidden);
+  }
+
+  function showPinGate(message) {
+    closePeer();
+    if (ws) { ws.onclose = null; ws.close(); ws = null; }
+    clearTimeout(retryTimer);
+    status.hidden = true;
+    pinGate.hidden = false;
+    pinError.textContent = message || "";
+    pinInput.setAttribute("aria-invalid", message ? "true" : "false");
+    pinSubmit.disabled = false;
+    pinInput.focus();
+  }
+
+  function hidePinGate() {
+    pinGate.hidden = true;
+    pinError.textContent = "";
+    pinInput.setAttribute("aria-invalid", "false");
+    pinSubmit.disabled = false;
   }
 
   function send(obj) {
     if (ws && ws.readyState === 1) { ws.send(JSON.stringify(obj)); }
   }
 
+  function stopStats() {
+    if (statsTimer) { clearInterval(statsTimer); statsTimer = null; }
+    prevBytes = 0;
+    prevStatsTs = 0;
+  }
+
+  function startStats() {
+    stopStats();
+    statsTimer = setInterval(function () {
+      if (!pc || !pc.getStats) { return; }
+      pc.getStats(null).then(function (report) {
+        var videoStat = null;
+        var audioBytes = 0;
+        report.forEach(function (stat) {
+          if (stat.type === "inbound-rtp") {
+            var k = stat.kind || stat.mediaType;
+            if (k === "video") { videoStat = stat; }
+            else if (k === "audio" && typeof stat.bytesReceived === "number") { audioBytes = stat.bytesReceived; }
+          }
+        });
+        if (!videoStat) { return; }
+        var parts = [];
+        if (statusBaseMeta) { parts.push(statusBaseMeta); }
+        if (typeof videoStat.framesPerSecond === "number") {
+          parts.push(Math.round(videoStat.framesPerSecond) + " rx-fps");
+        }
+        if (typeof videoStat.bytesReceived === "number" && typeof videoStat.timestamp === "number") {
+          if (prevStatsTs > 0 && videoStat.timestamp > prevStatsTs) {
+            var mbps = ((videoStat.bytesReceived - prevBytes) * 8) / ((videoStat.timestamp - prevStatsTs) * 1000);
+            if (mbps >= 0) { parts.push(mbps.toFixed(1) + " Mbps"); }
+          }
+          prevBytes = videoStat.bytesReceived;
+          prevStatsTs = videoStat.timestamp;
+        }
+        if (typeof videoStat.jitter === "number") {
+          parts.push("jitter " + Math.round(videoStat.jitter * 1000) + "ms");
+        }
+        if (audioBytes > 0) {
+          parts.push(audioEl.muted ? "audio muted" : "audio ok");
+        }
+        meta.textContent = parts.join(" | ");
+      }).catch(function () {});
+    }, 1500);
+  }
+
   function closePeer() {
+    stopStats();
     if (pc) { pc.close(); pc = null; }
+    videoStream = null;
+    audioStream = null;
     video.srcObject = null;
+    audioEl.srcObject = null;
   }
 
   function scheduleRetry(reason) {
+    if (!pinGate.hidden) { return; }
     closePeer();
     setState("error", "Connection lost", reason + " Retrying in 3 seconds.");
     clearTimeout(retryTimer);
-    retryTimer = setTimeout(connect, 3000);
+    retryTimer = setTimeout(bootstrap, 3000);
+  }
+
+  function targetPlayoutDelay() {
+    return currentProfile === "cinema" ? 0.06 : 0;
+  }
+
+  function applyPlayoutDelayToPeer() {
+    if (!pc || !pc.getReceivers) { return; }
+    var delay = targetPlayoutDelay();
+    pc.getReceivers().forEach(function (receiver) {
+      if (receiver && receiver.track && receiver.track.kind === "video" && "playoutDelayHint" in receiver) {
+        receiver.playoutDelayHint = delay;
+      }
+    });
   }
 
   function onOffer(msg) {
     closePeer();
+    refreshStatus().then(applyPlayoutDelayToPeer).catch(function () {});
+    videoStream = new MediaStream();
+    audioStream = new MediaStream();
     pc = new RTCPeerConnection({ iceServers: [] });
     pc.ontrack = function (ev) {
-      if (ev.receiver && "playoutDelayHint" in ev.receiver) {
-        ev.receiver.playoutDelayHint = 0;
+      if (!ev.track) { return; }
+      if (ev.track.kind === "audio") {
+        // Keep audio on a dedicated <audio> element without playoutDelayHint so variable-rate
+        // screen capture never stalls or mutes Smart TV audio playback.
+        audioStream.addTrack(ev.track);
+        if (audioEl.srcObject !== audioStream) {
+          audioEl.srcObject = audioStream;
+        }
+        if (!audioEl.muted) {
+          audioEl.volume = 1;
+          var ap = audioEl.play();
+          if (ap && ap.catch) { ap.catch(function () {}); }
+        }
+        return;
       }
-      video.srcObject = ev.streams[0] || new MediaStream([ev.track]);
+      if (ev.receiver && "playoutDelayHint" in ev.receiver) {
+        ev.receiver.playoutDelayHint = targetPlayoutDelay();
+      }
+      videoStream.addTrack(ev.track);
+      if (video.srcObject !== videoStream) {
+        video.srcObject = videoStream;
+      }
       var p = video.play();
       if (p && p.catch) { p.catch(function () { /* autoplay is allowed because the video is muted */ }); }
       setState("playing", "", "");
+      startStats();
     };
     pc.onicecandidate = function (ev) {
       if (ev.candidate) {
@@ -126,20 +265,32 @@
 
   function applyStatus(st) {
     var fps = st.fps || 60;
-    btnGaming.setAttribute("aria-pressed", String(st.profile === "gaming"));
-    btnCinema.setAttribute("aria-pressed", String(st.profile === "cinema"));
+    currentProfile = st.profile || "gaming";
+    btnGaming.setAttribute("aria-pressed", String(currentProfile === "gaming"));
+    btnCinema.setAttribute("aria-pressed", String(currentProfile === "cinema"));
     btnFps30.setAttribute("aria-pressed", String(fps === 30));
     btnFps60.setAttribute("aria-pressed", String(fps === 60));
-    meta.textContent = st.profile + " " + fps + "fps " + Math.round(st.bitrate_kbps / 1000) + " Mbps " + st.encoder;
+    statusBaseMeta = currentProfile + " " + fps + "fps " + Math.round(st.bitrate_kbps / 1000) + "M " + st.encoder;
+    meta.textContent = statusBaseMeta;
   }
 
   function refreshStatus() {
-    fetch("/api/status").then(function (r) { return r.json(); }).then(applyStatus).catch(function () {});
+    return fetch("/api/status").then(function (r) {
+      if (r.status === 401) {
+        showPinGate("");
+        throw new Error("pairing_required");
+      }
+      if (!r.ok) { throw new Error("HTTP " + r.status); }
+      return r.json();
+    }).then(function (st) {
+      hidePinGate();
+      applyStatus(st);
+      return st;
+    });
   }
 
   function connect() {
     clearTimeout(retryTimer);
-    refreshStatus();
     setState("connecting", "Connecting", "Opening the signaling channel to the laptop.");
     var proto = location.protocol === "https:" ? "wss://" : "ws://";
     ws = new WebSocket(proto + location.host + "/ws");
@@ -160,6 +311,43 @@
     ws.onclose = function () { scheduleRetry("The laptop closed the signaling channel."); };
   }
 
+  function submitPin(pin) {
+    pinSubmit.disabled = true;
+    pinError.textContent = "";
+    pinInput.setAttribute("aria-invalid", "false");
+    return fetch("/api/pair", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ pin: pin })
+    }).then(function (r) {
+      if (r.status === 429) { throw new Error("Too many attempts. Wait 30 seconds and try again."); }
+      if (r.status === 401) { throw new Error("Incorrect PIN. Check the 4-digit code on the laptop."); }
+      if (!r.ok) { throw new Error("Pairing failed (HTTP " + r.status + ")."); }
+      return r.json();
+    }).then(function () {
+      hidePinGate();
+      return refreshStatus().then(connect);
+    }).catch(function (err) {
+      showPinGate(err.message || "Invalid PIN.");
+    });
+  }
+
+  function bootstrap() {
+    var params = new URLSearchParams(location.search);
+    var urlPin = params.get("pin");
+    if (urlPin) {
+      if (history && history.replaceState) {
+        history.replaceState(null, "", location.pathname);
+      }
+      submitPin(urlPin);
+      return;
+    }
+    refreshStatus().then(connect).catch(function (err) {
+      if (err && err.message === "pairing_required") { return; }
+      scheduleRetry("Could not reach the laptop.");
+    });
+  }
+
   function requestFull() {
     var el = document.documentElement;
     var fn = el.requestFullscreen || el.webkitRequestFullscreen || el.webkitRequestFullScreen || el.mozRequestFullScreen || el.msRequestFullscreen;
@@ -176,24 +364,38 @@
     return !!(document.fullscreenElement || document.webkitFullscreenElement || document.mozFullScreenElement || document.msFullscreenElement);
   }
 
+  function updateAudioButton() {
+    var unmuted = !audioEl.muted;
+    btnAudio.setAttribute("aria-pressed", String(unmuted));
+    btnAudio.textContent = unmuted ? "Mute" : "Unmute";
+  }
+
   function setProfile(name) {
     fetch("/api/profile", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ profile: name }) })
-      .then(function (r) { if (!r.ok) { throw new Error("HTTP " + r.status); } return r.json(); })
-      .then(function (st) {
-        applyStatus(st);
-        send({ type: "create_offer" });
+      .then(function (r) {
+        if (r.status === 401) { showPinGate(""); throw new Error("pairing_required"); }
+        if (!r.ok) { throw new Error("HTTP " + r.status); }
+        return r.json();
       })
-      .catch(function (err) { setState("error", "Profile change failed", err.message + "."); });
+      .then(applyStatus)
+      .catch(function (err) {
+        if (err && err.message === "pairing_required") { return; }
+        setState("error", "Profile change failed", err.message + ".");
+      });
   }
 
   function setFPS(fps) {
     fetch("/api/fps", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ fps: fps }) })
-      .then(function (r) { if (!r.ok) { throw new Error("HTTP " + r.status); } return r.json(); })
-      .then(function (st) {
-        applyStatus(st);
-        send({ type: "create_offer" });
+      .then(function (r) {
+        if (r.status === 401) { showPinGate(""); throw new Error("pairing_required"); }
+        if (!r.ok) { throw new Error("HTTP " + r.status); }
+        return r.json();
       })
-      .catch(function (err) { setState("error", "FPS change failed", err.message + "."); });
+      .then(applyStatus)
+      .catch(function (err) {
+        if (err && err.message === "pairing_required") { return; }
+        setState("error", "FPS change failed", err.message + ".");
+      });
   }
 
   // A paused video after leaving fullscreen is resumed, as Smart TV browsers often stop playback there.
@@ -214,17 +416,44 @@
   }
   ["mousemove", "keydown", "click"].forEach(function (n) { document.addEventListener(n, wake); });
 
+  pinInput.addEventListener("input", function () {
+    pinError.textContent = "";
+    pinInput.setAttribute("aria-invalid", "false");
+  });
+
+  pinForm.addEventListener("submit", function (e) {
+    e.preventDefault();
+    var value = (pinInput.value || "").trim();
+    if (!/^[0-9]{4}$/.test(value)) {
+      pinError.textContent = "Please enter the 4-digit PIN shown on the laptop.";
+      pinInput.setAttribute("aria-invalid", "true");
+      pinInput.focus();
+      return;
+    }
+    submitPin(value);
+  });
+
   btnGaming.addEventListener("click", function () { setProfile("gaming"); });
   btnCinema.addEventListener("click", function () { setProfile("cinema"); });
   btnFps30.addEventListener("click", function () { setFPS(30); });
   btnFps60.addEventListener("click", function () { setFPS(60); });
+  btnAudio.addEventListener("click", function () {
+    audioEl.muted = !audioEl.muted;
+    if (!audioEl.muted) {
+      audioEl.volume = 1;
+      if (audioEl.srcObject) {
+        var ap = audioEl.play();
+        if (ap && ap.catch) { ap.catch(function () {}); }
+      }
+    }
+    updateAudioButton();
+  });
   btnFull.addEventListener("click", function () { if (isFull()) { exitFull(); } else { requestFull(); } });
 
-  refreshStatus();
-
+  updateAudioButton();
   btnGaming.focus();
   wake();
-  connect();
+  bootstrap();
 }());
 </script>
 </body>
