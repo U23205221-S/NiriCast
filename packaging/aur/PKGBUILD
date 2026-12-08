@@ -1,0 +1,39 @@
+# Maintainer: Renzo Sandoval <191320482+U23205221-S@users.noreply.github.com>
+pkgname=niricast
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Low-latency Niri (Wayland) screen casting to Smart TV browsers over WebRTC"
+arch=('x86_64' 'aarch64')
+url="https://github.com/U23205221-S/NiriCast"
+license=('MIT')
+depends=(
+  'gstreamer'
+  'gst-plugins-base'
+  'gst-plugins-good'
+  'gst-plugins-bad'
+  'gst-plugin-pipewire'
+  'gst-plugin-va'
+  'python-gobject'
+  'xdg-desktop-portal'
+  'pipewire'
+)
+makedepends=('go')
+optdepends=(
+  'xdg-desktop-portal-gnome: portal picker for niri Dynamic Cast Target'
+  'ufw: optional firewall rule for port 3131/tcp'
+)
+source=("$pkgname-$pkgver.tar.gz::https://github.com/U23205221-S/NiriCast/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+build() {
+  cd "NiriCast-$pkgver"
+  export CGO_ENABLED=0
+  go build -ldflags="-s -w" -o niricast ./cmd/niricast
+}
+
+package() {
+  cd "NiriCast-$pkgver"
+  install -Dm755 niricast "$pkgdir/usr/bin/niricast"
+  install -Dm644 packaging/niricast.desktop "$pkgdir/usr/share/applications/niricast.desktop"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

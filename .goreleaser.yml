@@ -1,0 +1,40 @@
+version: 2
+
+project_name: niricast
+
+before:
+  hooks:
+    - go mod tidy
+
+builds:
+  - id: niricast
+    main: ./cmd/niricast
+    binary: niricast
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+    goarch:
+      - amd64
+      - arm64
+    ldflags:
+      - -s -w
+
+archives:
+  - id: niricast
+    format: tar.gz
+    name_template: "niricast_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - README.md
+      - LICENSE
+      - packaging/niricast.desktop
+
+checksum:
+  name_template: "checksums.txt"
+
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"

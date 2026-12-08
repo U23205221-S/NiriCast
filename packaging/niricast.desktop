@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=NiriCast
+Comment=Stream Niri desktop or Extended TV display to a Smart TV browser
+Exec=niricast --open-control
+Icon=video-display
+Terminal=false
+Categories=AudioVideo;Video;Network;
+Keywords=niri;cast;tv;wayland;screen;
