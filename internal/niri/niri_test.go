@@ -128,8 +128,58 @@ func TestControllerTargetedCastAndListing(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ListOutputs error = %v", err)
 		}
-		if len(outputs) != 2 || outputs[0].Name != "HDMI-A-2" || outputs[1].Name != "eDP-1" {
-			t.Fatalf("outputs = %+v, want sorted outputs [HDMI-A-2, eDP-1]", outputs)
+		if len(outputs) != 2 || outputs[0].Name != "HDMI-A-2" || outputs[1].Name != "eDP-1" || !outputs[0].Active {
+			t.Fatalf("outputs = %+v, want sorted active outputs [HDMI-A-2, eDP-1]", outputs)
+		}
+	})
+
+	t.Run("moves window to monitor and toggles virtual output mode", func(t *testing.T) {
+		var calls [][]string
+		ctrl := niri.NewController(func(_ context.Context, args ...string) ([]byte, error) {
+			calls = append(calls, append([]string(nil), args...))
+			return nil, nil
+		})
+		if err := ctrl.MoveWindowToMonitor(context.Background(), 82, "Virtual-1"); err != nil {
+			t.Fatalf("MoveWindowToMonitor error = %v", err)
+		}
+		if err := ctrl.SetOutputEnabled(context.Background(), "Virtual-1", true); err != nil {
+			t.Fatalf("SetOutputEnabled error = %v", err)
+		}
+		if err := ctrl.SetOutputMode(context.Background(), "Virtual-1", "1920x1080@60.000"); err != nil {
+			t.Fatalf("SetOutputMode error = %v", err)
+		}
+		if err := ctrl.SetOutputEnabled(context.Background(), "Virtual-1", false); err != nil {
+			t.Fatalf("SetOutputEnabled(false) error = %v", err)
+		}
+		want := [][]string{
+			{"msg", "action", "move-window-to-monitor", "--id", "82", "Virtual-1"},
+			{"msg", "output", "Virtual-1", "on"},
+			{"msg", "output", "Virtual-1", "mode", "1920x1080@60.000"},
+			{"msg", "output", "Virtual-1", "off"},
+		}
+		if !reflect.DeepEqual(calls, want) {
+			t.Fatalf("calls = %v, want %v", calls, want)
+		}
+	})
+
+	t.Run("assigns focused monitor when a dynamic cast is waiting without node id", func(t *testing.T) {
+		var setCalled bool
+		ctrl := niri.NewController(func(_ context.Context, args ...string) ([]byte, error) {
+			if reflect.DeepEqual(args, []string{"msg", "-j", "casts"}) {
+				return []byte(`[{"stream_id":3,"session_id":3,"is_dynamic_target":true,"is_active":false,"pw_node_id":null}]`), nil
+			}
+			if reflect.DeepEqual(args, []string{"msg", "action", "set-dynamic-cast-monitor"}) {
+				setCalled = true
+				return nil, nil
+			}
+			return nil, errors.New("unexpected command")
+		})
+		assigned, err := ctrl.EnsureDynamicCastTarget(context.Background())
+		if err != nil {
+			t.Fatalf("EnsureDynamicCastTarget error = %v", err)
+		}
+		if !assigned || !setCalled {
+			t.Fatalf("assigned=%v setCalled=%v, want true/true", assigned, setCalled)
 		}
 	})
 }

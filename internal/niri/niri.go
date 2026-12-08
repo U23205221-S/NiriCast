@@ -28,6 +28,16 @@ type Output struct {
 	Model  string `json:"model"`
 	Width  int    `json:"width"`
 	Height int    `json:"height"`
+	Active bool   `json:"active"`
+}
+
+// Cast describes an active or pending PipeWire screencast reported by `niri msg -j casts`.
+type Cast struct {
+	StreamID        uint64  `json:"stream_id"`
+	SessionID       uint64  `json:"session_id"`
+	IsDynamicTarget bool    `json:"is_dynamic_target"`
+	IsActive        bool    `json:"is_active"`
+	PWNodeID        *uint32 `json:"pw_node_id"`
 }
 
 // Controller wraps niri IPC commands for dynamic screencast target control.
@@ -145,6 +155,7 @@ func (c *Controller) ListOutputs(ctx context.Context) ([]Output, error) {
 		if v.Logical != nil {
 			item.Width = v.Logical.Width
 			item.Height = v.Logical.Height
+			item.Active = true
 		}
 		outputs = append(outputs, item)
 	}
@@ -152,4 +163,80 @@ func (c *Controller) ListOutputs(ctx context.Context) ([]Output, error) {
 		return outputs[i].Name < outputs[j].Name
 	})
 	return outputs, nil
+}
+
+// MoveWindowToMonitor moves a window (or the focused window when id == 0) to the target output.
+func (c *Controller) MoveWindowToMonitor(ctx context.Context, id uint64, output string) error {
+	if output == "" {
+		return fmt.Errorf("niri move-window-to-monitor: output name is required")
+	}
+	args := []string{"msg", "action", "move-window-to-monitor"}
+	if id > 0 {
+		args = append(args, "--id", strconv.FormatUint(id, 10))
+	}
+	args = append(args, output)
+	out, err := c.run(ctx, args...)
+	if err != nil {
+		return fmt.Errorf("niri move-window-to-monitor: %w (%s)", err, string(out))
+	}
+	return nil
+}
+
+// SetOutputEnabled turns a niri output on or off without modifying config.kdl.
+func (c *Controller) SetOutputEnabled(ctx context.Context, output string, enabled bool) error {
+	if output == "" {
+		return fmt.Errorf("niri output: output name is required")
+	}
+	state := "off"
+	if enabled {
+		state = "on"
+	}
+	out, err := c.run(ctx, "msg", "output", output, state)
+	if err != nil {
+		return fmt.Errorf("niri output %s %s: %w (%s)", output, state, err, string(out))
+	}
+	return nil
+}
+
+// SetOutputMode temporarily sets the resolution/refresh mode for a niri output (e.g. "1920x1080@60.000").
+func (c *Controller) SetOutputMode(ctx context.Context, output string, mode string) error {
+	if output == "" || mode == "" {
+		return fmt.Errorf("niri output mode: output and mode are required")
+	}
+	out, err := c.run(ctx, "msg", "output", output, "mode", mode)
+	if err != nil {
+		return fmt.Errorf("niri output %s mode %s: %w (%s)", output, mode, err, string(out))
+	}
+	return nil
+}
+
+// ListCasts returns the screencast sessions reported by `niri msg -j casts`.
+func (c *Controller) ListCasts(ctx context.Context) ([]Cast, error) {
+	out, err := c.run(ctx, "msg", "-j", "casts")
+	if err != nil {
+		return nil, fmt.Errorf("niri list casts: %w (%s)", err, string(out))
+	}
+	var casts []Cast
+	if err := json.Unmarshal(out, &casts); err != nil {
+		return nil, fmt.Errorf("niri parse casts json: %w", err)
+	}
+	return casts, nil
+}
+
+// EnsureDynamicCastTarget assigns the focused monitor when Niri has a pending dynamic cast
+// waiting with no PipeWire node ("delaying dynamic cast until target is set").
+func (c *Controller) EnsureDynamicCastTarget(ctx context.Context) (bool, error) {
+	casts, err := c.ListCasts(ctx)
+	if err != nil {
+		return false, err
+	}
+	for _, cast := range casts {
+		if cast.IsDynamicTarget && !cast.IsActive && cast.PWNodeID == nil {
+			if err := c.SetDynamicCastMonitor(ctx); err != nil {
+				return false, err
+			}
+			return true, nil
+		}
+	}
+	return false, nil
 }
