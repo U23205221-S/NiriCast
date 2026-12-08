@@ -183,7 +183,10 @@ class WebRTCSession:
     def __init__(self, peer_id, pipeline_spec, fps=60):
         self.peer_id = peer_id
         self._last_dts = -1
-        self._min_interval_ns = 32_500_000 if int(fps or 60) == 30 else 15_500_000
+        # Leave generous jitter headroom so 60 Hz PipeWire scheduling wobble never drops frames:
+        # 25 ms drops every odd 60 Hz frame (~16.7 ms) while passing every even frame (~33.3 ms);
+        # 12 ms caps 120/144 Hz monitors without dropping 60 Hz (~16.7 ms) frames.
+        self._min_interval_ns = 25_000_000 if int(fps or 60) == 30 else 12_000_000
         # Duplicate fd= so setting the pipeline to NULL never closes the portal's master PipeWire FD.
         def _dup_match(match):
             orig_fd = int(match.group(1))
@@ -313,6 +316,12 @@ def main():
         elif ctype == "stop_peer" and peer_id in peers:
             peers[peer_id].stop()
             del peers[peer_id]
+        elif ctype == "reset_portal":
+            for old_id, old_sess in list(peers.items()):
+                old_sess.stop()
+                del peers[old_id]
+            loop.quit()
+            return False
         return True
 
     ch = GLib.IOChannel.unix_new(sys.stdin.fileno())

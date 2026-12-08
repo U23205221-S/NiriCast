@@ -58,17 +58,21 @@ func TestBuildPipelineSpec(t *testing.T) {
 				Encoder: stream.EncoderVAAPI,
 			},
 			wantContains: []string{
-				"pipewiresrc name=pwsrc path=42",
-				"min-buffers=8",
+				"pipewiresrc name=pwsrc path=42 do-timestamp=true provide-clock=false min-buffers=8",
 				"video/x-raw(memory:DMABuf),format=DMA_DRM",
 				"XR24:0x0100000000000002",
 				"glupload ! glcolorconvert ! video/x-raw(memory:GLMemory),format=NV12 ! gldownload ! queue leaky=downstream max-size-buffers=1",
 				"vapostproc ! video/x-raw(memory:VAMemory),format=NV12",
 				"vah264enc",
+				"cpb-size=6000",
+				"ref-frames=1",
+				"max-qp=36",
 				"b-frames=0",
 				"profile=constrained-baseline",
+				"webrtcbin name=sendrecv bundle-policy=balanced latency=0",
 				"aggregate-mode=zero-latency",
 				"mtu=1200",
+				"queue max-size-buffers=0 max-size-bytes=0 max-size-time=100000000 ! sendrecv.",
 			},
 			wantAbsent: []string{
 				"XR24:0x0100000000000006",
@@ -76,22 +80,38 @@ func TestBuildPipelineSpec(t *testing.T) {
 				"framerate=",
 				"resend-last=true",
 				"keepalive-time=",
+				"leaky=downstream max-size-buffers=2",
 			},
 		},
 		{
-			name: "cinema 4k profile with VA-API enables high bitrate main profile and audio",
+			name: "cinema profile with VA-API uses tuned bitrate, ref-frames=1, jitter buffer, and low-latency system monitor audio",
 			cfg: stream.Config{
 				NodeID:      99,
+				PipeWireFD:  7,
 				Profile:     stream.ProfileCinema,
 				Encoder:     stream.EncoderVAAPI,
 				EnableAudio: true,
+				AudioDevice: "alsa_output.pci-0000_00_1f.3.HiFi__Speaker__sink.monitor",
 			},
 			wantContains: []string{
-				"pipewiresrc name=pwsrc path=99",
+				"pipewiresrc name=pwsrc fd=7 path=99 do-timestamp=true provide-clock=false min-buffers=8",
 				"vah264enc",
+				"bitrate=16000",
+				"ref-frames=1",
+				"target-usage=6",
 				"profile=main",
-				"opusenc",
-				"rtpopuspay",
+				"webrtcbin name=sendrecv bundle-policy=balanced latency=40",
+				"queue max-size-buffers=0 max-size-bytes=0 max-size-time=100000000 ! sendrecv.",
+				`pulsesrc device="alsa_output.pci-0000_00_1f.3.HiFi__Speaker__sink.monitor" provide-clock=false buffer-time=80000 latency-time=20000`,
+				"audio/x-raw,format=S16LE,rate=48000,channels=2",
+				"opusenc audio-type=generic bitrate=128000 frame-size=20 inband-fec=true packet-loss-percentage=5",
+				"rtpopuspay pt=97",
+				"application/x-rtp,media=audio,encoding-name=OPUS,payload=97,clock-rate=48000,encoding-params=(string)2",
+			},
+			wantAbsent: []string{
+				"pulsesrc device=\"alsa_output.pci-0000_00_1f.3.HiFi__Speaker__sink.monitor\" do-timestamp=true",
+				"restricted-lowdelay",
+				"frame-size=10",
 			},
 		},
 		{
@@ -146,6 +166,45 @@ func TestEffectiveFPSAndBitrate(t *testing.T) {
 		}
 		if cfg.EffectiveBitrateKbps() != 8000 {
 			t.Fatalf("EffectiveBitrateKbps() = %d, want 8000", cfg.EffectiveBitrateKbps())
+		}
+	})
+
+	t.Run("cinema profile uses TV-friendly bitrates at 60 and 30 fps", func(t *testing.T) {
+		c60 := stream.Config{Profile: stream.ProfileCinema, FPS: 60}
+		if c60.EffectiveBitrateKbps() != 16000 {
+			t.Fatalf("cinema 60fps bitrate = %d, want 16000", c60.EffectiveBitrateKbps())
+		}
+		c30 := stream.Config{Profile: stream.ProfileCinema, FPS: 30}
+		if c30.EffectiveBitrateKbps() != 10000 {
+			t.Fatalf("cinema 30fps bitrate = %d, want 10000", c30.EffectiveBitrateKbps())
+		}
+	})
+}
+
+func TestDetectDefaultAudioMonitor(t *testing.T) {
+	t.Run("appends .monitor to default sink name", func(t *testing.T) {
+		got := stream.DetectDefaultAudioMonitor(func() (string, error) {
+			return "alsa_output.pci-0000_00_1f.3.HiFi__Speaker__sink\n", nil
+		})
+		want := "alsa_output.pci-0000_00_1f.3.HiFi__Speaker__sink.monitor"
+		if got != want {
+			t.Fatalf("DetectDefaultAudioMonitor() = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("preserves existing .monitor suffix and rejects unsafe characters", func(t *testing.T) {
+		got := stream.DetectDefaultAudioMonitor(func() (string, error) {
+			return "easyeffects_sink.monitor\n", nil
+		})
+		if got != "easyeffects_sink.monitor" {
+			t.Fatalf("DetectDefaultAudioMonitor() = %q, want easyeffects_sink.monitor", got)
+		}
+
+		bad := stream.DetectDefaultAudioMonitor(func() (string, error) {
+			return "sink\" ! fakesink", nil
+		})
+		if bad != "" {
+			t.Fatalf("DetectDefaultAudioMonitor(unsafe) = %q, want empty", bad)
 		}
 	})
 }

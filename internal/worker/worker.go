@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -25,6 +26,7 @@ type Config struct {
 	FPS          int
 	BitrateKbps  int
 	EnableAudio  bool
+	AudioDevice  string
 	TokenFile    string
 	CustomScript string
 }
@@ -55,6 +57,7 @@ type Event struct {
 // Supervisor manages the child Python/GStreamer process, auto-restarting it on unexpected crashes.
 type Supervisor struct {
 	mu       sync.Mutex
+	writeMu  sync.Mutex
 	cfg      Config
 	stdin    io.WriteCloser
 	cancel   context.CancelFunc
@@ -86,7 +89,17 @@ func (s *Supervisor) SetProfile(profile stream.Profile) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.cfg.Profile = profile
-	s.cfg.EnableAudio = (profile == stream.ProfileCinema)
+	if s.cfg.AudioDevice == "" {
+		s.cfg.EnableAudio = (profile == stream.ProfileCinema)
+	}
+}
+
+// SetAudioRouting configures whether system audio is captured and from which PulseAudio/PipeWire monitor device.
+func (s *Supervisor) SetAudioRouting(enableAudio bool, device string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.cfg.EnableAudio = enableAudio
+	s.cfg.AudioDevice = device
 }
 
 // SetFPS updates the target framerate (30 or 60) for new or reconnected offers.
@@ -119,6 +132,45 @@ func (s *Supervisor) Start(ctx context.Context) error {
 	return <-readyCh
 }
 
+// DefaultTokenPath returns the default path where the portal restore_token is persisted.
+func DefaultTokenPath() string {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return ""
+	}
+	return filepath.Join(home, ".config", "niricast", "restore_token")
+}
+
+// TokenPath returns the active restore_token path for this Supervisor.
+func (s *Supervisor) TokenPath() string {
+	s.mu.Lock()
+	tokenFile := s.cfg.TokenFile
+	s.mu.Unlock()
+	if tokenFile != "" {
+		return tokenFile
+	}
+	return DefaultTokenPath()
+}
+
+// ResetPortal removes any saved portal restore_token and restarts the worker so the user can re-pick the portal source.
+func (s *Supervisor) ResetPortal() error {
+	if p := s.TokenPath(); p != "" {
+		if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	s.mu.Lock()
+	s.nodeID = 0
+	s.pwFD = 0
+	stdin := s.stdin
+	s.mu.Unlock()
+
+	if stdin != nil {
+		return s.Send(Command{Type: "reset_portal"})
+	}
+	return nil
+}
+
 // Stop terminates the supervised worker loop.
 func (s *Supervisor) Stop() {
 	s.mu.Lock()
@@ -149,7 +201,14 @@ func (s *Supervisor) Send(cmd Command) error {
 		return errors.New("worker stdin not ready")
 	}
 
-	if cmd.Type == "create_offer" && cmd.PipelineSpec == "" && nodeID > 0 {
+	if cmd.Type == "create_offer" {
+		if nodeID == 0 {
+			return errors.New("portal not ready (pipewire node ID is 0)")
+		}
+		audioDevice := cfg.AudioDevice
+		if cfg.EnableAudio && audioDevice == "" {
+			audioDevice = stream.DetectDefaultAudioMonitor(nil)
+		}
 		stCfg := stream.Config{
 			NodeID:      nodeID,
 			PipeWireFD:  pwFD,
@@ -158,11 +217,13 @@ func (s *Supervisor) Send(cmd Command) error {
 			FPS:         cfg.FPS,
 			BitrateKbps: cfg.BitrateKbps,
 			EnableAudio: cfg.EnableAudio,
+			AudioDevice: audioDevice,
 		}
 		spec, err := stream.BuildPipelineSpec(stCfg)
 		if err != nil {
 			return err
 		}
+		// Always overwrite PipelineSpec and FPS server-side so callers cannot inject arbitrary pipelines.
 		cmd.PipelineSpec = spec
 		cmd.FPS = stCfg.EffectiveFPS()
 	}
@@ -171,6 +232,8 @@ func (s *Supervisor) Send(cmd Command) error {
 	if err != nil {
 		return err
 	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	_, err = stdin.Write(append(data, '\n'))
 	return err
 }
@@ -188,6 +251,9 @@ func (s *Supervisor) superviseLoop(ctx context.Context, firstStart chan<- error)
 		}
 
 		cmd := exec.CommandContext(ctx, "python3", "-u", "-c", script)
+		if s.cfg.TokenFile != "" {
+			cmd.Env = append(os.Environ(), "NIRICAST_TOKEN_FILE="+s.cfg.TokenFile)
+		}
 		cmd.Stderr = os.Stderr
 		stdin, err := cmd.StdinPipe()
 		if err != nil {

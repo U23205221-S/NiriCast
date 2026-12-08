@@ -29,8 +29,8 @@ const (
 const (
 	DefaultGamingBitrateKbps   = 12000
 	DefaultGaming30BitrateKbps = 8000
-	DefaultCinemaBitrateKbps   = 25000
-	DefaultCinema30BitrateKbps = 18000
+	DefaultCinemaBitrateKbps   = 16000
+	DefaultCinema30BitrateKbps = 10000
 )
 
 // Config holds parameters used to construct the GStreamer WebRTC pipeline.
@@ -42,6 +42,7 @@ type Config struct {
 	FPS         int
 	BitrateKbps int
 	EnableAudio bool
+	AudioDevice string
 }
 
 // DetectEncoder returns the highest-priority H.264 encoder supported by the host.
@@ -62,6 +63,48 @@ func DetectEncoder(probe func(plugin string) bool) EncoderType {
 func DefaultPluginProbe(plugin string) bool {
 	cmd := exec.Command("gst-inspect-1.0", plugin)
 	return cmd.Run() == nil
+}
+
+// DetectDefaultAudioMonitor returns the PipeWire/PulseAudio monitor source for the default output sink.
+// It returns an empty string if detection fails or the sink name contains unsafe characters.
+func DetectDefaultAudioMonitor(probe func() (string, error)) string {
+	if probe == nil {
+		probe = defaultSinkProbe
+	}
+	raw, err := probe()
+	if err != nil {
+		return ""
+	}
+	sink := strings.TrimSpace(raw)
+	if sink == "" || !isSafeGStreamerValue(sink) {
+		return ""
+	}
+	if strings.HasSuffix(sink, ".monitor") {
+		return sink
+	}
+	return sink + ".monitor"
+}
+
+func defaultSinkProbe() (string, error) {
+	out, err := exec.Command("pactl", "get-default-sink").Output()
+	if err != nil {
+		return "", err
+	}
+	return string(out), nil
+}
+
+func isSafeGStreamerValue(v string) bool {
+	for _, r := range v {
+		switch {
+		case r >= 'a' && r <= 'z':
+		case r >= 'A' && r <= 'Z':
+		case r >= '0' && r <= '9':
+		case r == '.', r == '_', r == '-', r == ':', r == '@':
+		default:
+			return false
+		}
+	}
+	return v != ""
 }
 
 // EffectiveFPS returns 30 when 30 fps is requested, or 60 by default.
@@ -105,9 +148,13 @@ func BuildPipelineSpec(cfg Config) (string, error) {
 	}
 	bitrate := cfg.EffectiveBitrateKbps()
 
-	src := fmt.Sprintf("pipewiresrc name=pwsrc path=%d do-timestamp=true min-buffers=8", cfg.NodeID)
+	// Disable PipeWire clock provision on the video screencast source: Wayland compositors
+	// (such as Niri) advance PipeWire ticks per damage-driven frame using a 1024/48000 quantum,
+	// making GstPipeWireClock run at ~1.28x at 60 fps or stall on static/24 fps scenes.
+	// Combined with pulsesrc provide-clock=false, this ensures the pipeline uses GstSystemClock.
+	src := fmt.Sprintf("pipewiresrc name=pwsrc path=%d do-timestamp=true provide-clock=false min-buffers=8", cfg.NodeID)
 	if cfg.PipeWireFD > 0 {
-		src = fmt.Sprintf("pipewiresrc name=pwsrc fd=%d path=%d do-timestamp=true min-buffers=8", cfg.PipeWireFD, cfg.NodeID)
+		src = fmt.Sprintf("pipewiresrc name=pwsrc fd=%d path=%d do-timestamp=true provide-clock=false min-buffers=8", cfg.PipeWireFD, cfg.NodeID)
 	}
 
 	h264Profile := "constrained-baseline"
@@ -127,15 +174,20 @@ func BuildPipelineSpec(cfg Config) (string, error) {
 	var videoChain string
 	switch encoder {
 	case EncoderVAAPI:
-		targetUsage := 7
+		targetUsage := 6
 		keyInt := 30
+		maxQP := 36
 		if profile == ProfileCinema {
-			targetUsage = 4
 			keyInt = 60
+			maxQP = 28
+		}
+		cpbSize := bitrate / 2
+		if cpbSize < 1000 {
+			cpbSize = 1000
 		}
 		videoChain = fmt.Sprintf(
-			"%s ! %s ! glupload ! glcolorconvert ! video/x-raw(memory:GLMemory),format=NV12 ! gldownload ! %s ! vapostproc ! video/x-raw(memory:VAMemory),format=NV12 ! vah264enc rate-control=cbr bitrate=%d key-int-max=%d b-frames=0 num-slices=4 target-usage=%d",
-			src, dmabufCaps, postDownloadQueue, bitrate, keyInt, targetUsage,
+			"%s ! %s ! glupload ! glcolorconvert ! video/x-raw(memory:GLMemory),format=NV12 ! gldownload ! %s ! vapostproc ! video/x-raw(memory:VAMemory),format=NV12 ! vah264enc rate-control=cbr bitrate=%d cpb-size=%d key-int-max=%d b-frames=0 ref-frames=1 num-slices=4 target-usage=%d max-qp=%d",
+			src, dmabufCaps, postDownloadQueue, bitrate, cpbSize, keyInt, targetUsage, maxQP,
 		)
 	case EncoderNVENC:
 		videoChain = fmt.Sprintf(
@@ -149,13 +201,32 @@ func BuildPipelineSpec(cfg Config) (string, error) {
 		)
 	}
 
+	webrtcLatencyMs := 0
+	if profile == ProfileCinema {
+		webrtcLatencyMs = 40
+	}
+
+	// Decouple video/audio RTP threads before webrtcbin without dropping individual RTP packets of a keyframe
+	// (a single 1080p IDR frame splits into 80-150 MTU-1200 RTP buffers; frame dropping already happens pre-encoder).
+	const rtpDecoupleQueue = "queue max-size-buffers=0 max-size-bytes=0 max-size-time=100000000"
+
 	spec := fmt.Sprintf(
-		"webrtcbin name=sendrecv bundle-policy=max-bundle latency=0 %s ! video/x-h264,stream-format=byte-stream,alignment=au,profile=%s ! h264parse config-interval=-1 ! rtph264pay config-interval=-1 aggregate-mode=zero-latency mtu=1200 pt=96 ! application/x-rtp,media=video,encoding-name=H264,payload=96 ! sendrecv.",
-		videoChain, h264Profile,
+		"webrtcbin name=sendrecv bundle-policy=balanced latency=%d %s ! video/x-h264,stream-format=byte-stream,alignment=au,profile=%s ! h264parse config-interval=-1 ! rtph264pay config-interval=-1 aggregate-mode=zero-latency mtu=1200 pt=96 ! application/x-rtp,media=video,encoding-name=H264,payload=96 ! %s ! sendrecv.",
+		webrtcLatencyMs, videoChain, h264Profile, rtpDecoupleQueue,
 	)
 
 	if cfg.EnableAudio {
-		audioChain := "pulsesrc do-timestamp=true ! audioconvert ! audioresample ! opusenc audio-type=restricted-lowdelay frame-size=10 inband-fec=true ! rtpopuspay pt=97 ! application/x-rtp,media=audio,encoding-name=OPUS,payload=97 ! sendrecv."
+		// Avoid do-timestamp=true on pulsesrc (overwrites sample-accurate timestamps and causes chirps)
+		// and set provide-clock=false alongside pipewiresrc so GstSystemClock stays authoritative.
+		// Request 80ms/20ms (4 Opus frames) to match PipeWire-Pulse's negotiated ringbuffer without overruns.
+		pulseSrc := "pulsesrc provide-clock=false buffer-time=80000 latency-time=20000"
+		if isSafeGStreamerValue(cfg.AudioDevice) {
+			pulseSrc = fmt.Sprintf(`pulsesrc device="%s" provide-clock=false buffer-time=80000 latency-time=20000`, cfg.AudioDevice)
+		}
+		audioChain := fmt.Sprintf(
+			"%s ! audioconvert ! audioresample ! audio/x-raw,format=S16LE,rate=48000,channels=2 ! opusenc audio-type=generic bitrate=128000 frame-size=20 inband-fec=true packet-loss-percentage=5 ! rtpopuspay pt=97 ! application/x-rtp,media=audio,encoding-name=OPUS,payload=97,clock-rate=48000,encoding-params=(string)2 ! %s ! sendrecv.",
+			pulseSrc, rtpDecoupleQueue,
+		)
 		spec = spec + " " + audioChain
 	}
 
