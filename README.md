@@ -9,10 +9,10 @@
 <p>No TV apps. No developer mode. DMA-BUF zero-copy H.264, TV-only audio routing, and an extended virtual monitor over your local network.</p>
 
 <p>
-  <a href="https://github.com/U23205221-S/NiriCast/releases/latest"><img src="https://img.shields.io/github/v/release/U23205221-S/NiriCast?style=for-the-badge" alt="Release"></a>
-  <a href="https://github.com/U23205221-S/NiriCast/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/U23205221-S/NiriCast/ci.yml?style=for-the-badge&label=CI" alt="CI"></a>
-  <img src="https://img.shields.io/badge/Linux%20%C2%B7%20Wayland%20%C2%B7%20Niri-1f2937?style=for-the-badge" alt="Linux Wayland Niri">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue?style=for-the-badge" alt="License: MIT"></a>
+  <a href="https://github.com/U23205221-S/NiriCast/releases/latest"><img src="https://img.shields.io/github/v/release/U23205221-S/NiriCast?style=for-the-badge&labelColor=1A1218&color=F095C8" alt="Release"></a>
+  <a href="https://github.com/U23205221-S/NiriCast/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/U23205221-S/NiriCast/ci.yml?style=for-the-badge&label=CI&labelColor=1A1218&color=B4E7C7" alt="CI"></a>
+  <img src="https://img.shields.io/badge/Linux%20%C2%B7%20Wayland%20%C2%B7%20Niri-D7A0B8?style=for-the-badge&labelColor=1A1218" alt="Linux Wayland Niri">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/MIT-E0C27A?style=for-the-badge&label=License&labelColor=1A1218" alt="License: MIT"></a>
 </p>
 
 <br/>
@@ -22,11 +22,9 @@
 <strong>Smart TVs:</strong> Samsung Tizen · LG webOS · Android TV · Any modern browser<br/>
 <strong>Audio:</strong> PipeWire · EasyEffects · PulseAudio &nbsp;|&nbsp; <strong>Distros:</strong> Arch / CachyOS · Fedora · Debian / Ubuntu
 
-<!--
-  HERO DEMO SLOT — drop a real screenshot or GIF of /control + Smart TV streaming here:
-  <br/><br/>
-  <img width="100%" src="docs/assets/demo.gif" alt="NiriCast casting a Niri desktop to a Smart TV browser" />
--->
+<br/><br/>
+
+<img width="100%" src="docs/assets/demo.gif" alt="NiriCast demo: terminal launch, Studio Control Panel switching Cinema 4K / TV Audio Only / Extended TV, and Smart TV browser receiving the Niri desktop over WebRTC" />
 
 </div>
 
