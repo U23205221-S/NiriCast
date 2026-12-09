@@ -69,7 +69,7 @@ niricast --open-control  # start the daemon and open http://127.0.0.1:3131/contr
 | **Laptop Control Panel (`/control`)** | Pick any Niri window or monitor dynamically (`niri msg -j`), toggle Extended TV Display, switch Gaming/Cinema and 30/60 fps live, and scan the pairing QR code. |
 | **Extended TV Display (`Virtual-1`)** | Uses Linux `vkms` to turn your Smart TV into a real second monitor with one-click **Extended TV On/Off** and per-window **To TV / To Laptop** controls. |
 | **TV Audio Only** | Sends system audio exclusively to the TV while muting laptop speakers (supports PipeWire null-sinks and upstream DSP sinks like EasyEffects, restoring your previous audio state on exit). |
-| **Zero-Config LAN Security** | Keeps the LAN port **closed by default** until opened from `/control` (or `--open-lan`), pins the session to the paired Smart TV's IP (blocking other LAN devices with `403`), restricts `/control` and Niri APIs to `127.0.0.1`, and protects pairing with an ephemeral 4-digit PIN (`HttpOnly; SameSite=Strict`). |
+| **Zero-Config LAN Security** | Keeps the LAN port **closed by default** until opened from `/control` (or `--open-lan`), pins the session to the paired Smart TV's IP (`403` for other LAN devices), protects `/control` and Niri APIs with loopback + anti-DNS-rebinding `Host` checks, rotates the 4-digit PIN (`HttpOnly; SameSite=Strict`) and disconnects peers after 5 failed attempts, caps concurrent WebSockets, and streams media over DTLS-SRTP. |
 | **Supervised Media Worker** | Runs the Wayland Portal + GStreamer WebRTC pipeline in an isolated child process; a driver or GStreamer fault restarts the worker without crashing the server. |
 
 ---
@@ -119,8 +119,6 @@ Subcommands:
 
 ---
 
----
-
 ## Measured — Why the pipeline is built this way
 
 Real measurements captured on a live Niri + PipeWire + Intel VA-API session streaming to a Samsung Smart TV over 5 GHz Wi-Fi:
@@ -141,13 +139,14 @@ Real measurements captured on a live Niri + PipeWire + Intel VA-API session stre
 
 | Package | Responsibility |
 |---------|----------------|
-| `cmd/niricast` | CLI entrypoint, `doctor` subcommand, split loopback (`127.0.0.1`) + LAN HTTP listeners |
+| `cmd/niricast` | CLI entrypoint, `doctor` / `upgrade` / `version` subcommands, split loopback (`127.0.0.1`) + LAN HTTP listeners |
 | `internal/worker` | Supervised Python/GStreamer child process: ScreenCast portal, PipeWire DMA-BUF capture, `webrtcbin` |
 | `internal/stream` | Encoder auto-detection, GStreamer pipeline builder (`GstSystemClock` sync), SDP `b=AS:` bitrate injection |
 | `internal/audio` | PipeWire/PulseAudio TV Audio Only controller (null-sink + EasyEffects/DSP sink detection and restore) |
 | `internal/niri` | `niri msg` IPC wrapper for listing windows/outputs, dynamic cast switching, and `Virtual-1` management |
 | `internal/netinfo` | Single primary LAN IPv4 detection (kernel route + virtual/Docker/VPN interface filtering) |
-| `internal/server` | HTTP/WebSocket signaling, localhost-only guards, same-origin checks, rate-limited ephemeral PIN auth |
+| `internal/server` | HTTP/WebSocket signaling, loopback + DNS-rebinding guards, same-origin checks, QR URL allowlist, peer caps, and rate-limited rotating PIN auth |
+| `internal/upgrade` | GitHub release checker, fail-closed SHA-256 verification, managed-install detection, and atomic binary self-upgrade |
 | `internal/qr` | Pure-Go ISO/IEC 18004 SVG QR code generator |
 | `internal/doctor` | Read-only environment and dependency diagnostics |
 | `internal/web` | Embedded single-file Smart TV viewer (`viewer.html`) and Laptop Control Panel (`control.html`) |
