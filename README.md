@@ -1,18 +1,39 @@
 # niricast
 
+[![CI](https://github.com/U23205221-S/NiriCast/actions/workflows/ci.yml/badge.svg)](https://github.com/U23205221-S/NiriCast/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/U23205221-S/NiriCast)](https://github.com/U23205221-S/NiriCast/releases/latest)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 Send your Niri (Wayland) desktop to a Smart TV browser over the local network. Nothing is installed on the TV and developer mode is not needed.
 
-## Quick path
+## Installation
 
-1. Install using the installer script (downloads release or builds from source, installs dependencies, `.desktop` entry, and runs `niricast doctor`):
+### Option 1 — Quick installer (recommended)
+Downloads the latest prebuilt release (`linux/amd64` or `linux/arm64`), verifies its SHA-256 checksum, installs GStreamer/PipeWire system dependencies (Arch, Fedora, Debian/Ubuntu), adds the desktop entry, and runs `niricast doctor`:
+```bash
+curl -fsSL https://raw.githubusercontent.com/U23205221-S/NiriCast/main/install.sh | bash
+```
+From a local clone, pass `--from-source` (add `--with-vkms` for Extended TV Display and `--with-ufw` to allow TCP port `3131`).
+
+### Option 2 — `go install`
+Install the runtime dependencies for your distro first (on Arch / CachyOS: `sudo pacman -S gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-plugin-pipewire gst-plugin-va python-gobject xdg-desktop-portal xdg-desktop-portal-gnome pipewire`), then:
+```bash
+go install github.com/U23205221-S/NiriCast/cmd/niricast@latest
+```
+
+### Option 3 — Prebuilt tarball or Arch AUR template
+- Download `niricast_<version>_linux_<arch>.tar.gz` and `checksums.txt` from [GitHub Releases](https://github.com/U23205221-S/NiriCast/releases).
+- An Arch Linux `PKGBUILD` template is included in [packaging/aur/PKGBUILD](packaging/aur/PKGBUILD).
+
+## Quick start
+
+1. Run `niricast doctor` to verify PipeWire, GStreamer, VA-API/NVENC, and portal availability.
+2. Start the daemon and open the control panel:
    ```bash
-   curl -fsSL https://raw.githubusercontent.com/U23205221-S/NiriCast/main/install.sh | bash
+   niricast --open-control
    ```
-   Or from a local clone: `./install.sh --from-source` (add `--with-vkms` for Extended TV Display and `--with-ufw` for firewall port 3131).
-2. Or install dependencies manually (Arch / CachyOS): `sudo pacman -S go gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-plugin-pipewire gst-plugin-va python-gobject xdg-desktop-portal xdg-desktop-portal-gnome pipewire`, then `go build -o niricast ./cmd/niricast && ./niricast --open-control`.
-3. Approve the screen share prompt on the laptop by selecting **`niri Dynamic Cast Target`** (remembered automatically on future runs via `~/.config/niricast/restore_token`; use `--reset-portal` or **Re-pick Portal Source** in `/control` to change it later).
-4. Scan the QR code shown in `http://localhost:3131/control` or open the printed `http://<laptop-ip>:3131` address in the TV browser.
-5. Verify your environment anytime with `./niricast doctor`. An Arch AUR template is also provided in [packaging/aur/PKGBUILD](packaging/aur/PKGBUILD).
+3. Approve the screen share prompt on the laptop by selecting **`niri Dynamic Cast Target`** (remembered automatically via `~/.config/niricast/restore_token`; use `--reset-portal` or **Re-pick Portal Source** in `/control` to change it later).
+4. Scan the QR code shown in `http://localhost:3131/control` or open the printed `http://<laptop-ip>:3131` address in the TV browser and enter the 4-digit PIN.
 
 ## Laptop Control Panel (`/control`)
 
@@ -20,6 +41,7 @@ Open `http://localhost:3131/control` on your laptop (or pass `--open-control` on
 
 - **Niri Dynamic Cast Source**: Click any open Niri window (`niri msg -j windows`) or monitor (`niri msg -j outputs`), or use the quick buttons (`Focused Monitor`, `Focused Window`, `Pause Stream`) to switch what the TV sees on the fly.
 - **Extended TV Display (`Virtual-1`)**: Enable `vkms` for the current session (`sudo modprobe vkms`) and persist it across reboots (`echo vkms | sudo tee /etc/modules-load.d/vkms.conf`), then use **Extended TV On/Off** and per-window **To TV / To Laptop** buttons in `/control` without touching the terminal.
+- **TV Audio Only**: Toggle audio routing in `/control` to send system audio exclusively to the Smart TV while muting the laptop speakers (supports PipeWire null-sinks and upstream DSP sinks like EasyEffects, restoring your previous audio state automatically on disable or exit).
 - **Smart TV Pairing**: View the scannable SVG QR code (`/api/qr.svg`) and copy the LAN URL (`http://<laptop-ip>:3131`).
 - **Profile & Frame Rate**: Switch between `Gaming` and `Cinema 4K` and toggle `30 fps` vs `60 fps` in real time.
 
@@ -61,6 +83,9 @@ Switch profiles and frame rate from `http://127.0.0.1:3131/control`, from the bu
 | `internal/server` | HTTP, WebSocket signaling, `/control` UI, `/api/qr.svg`, `/api/niri/targets`, profile and FPS endpoints |
 | `internal/niri` | `niri msg` wrapper for listing windows/outputs and switching dynamic cast targets |
 | `internal/qr` | Pure-Go ISO/IEC 18004 SVG QR code generator |
+| `internal/audio` | PipeWire/PulseAudio TV Audio Only routing controller (virtual null-sink and EasyEffects/DSP sink support) |
+| `internal/netinfo` | Automatic single primary LAN IPv4 detection (excludes Docker bridges and VPN/Tailscale interfaces) |
+| `internal/doctor` | Runtime dependency and environment diagnostics (`niricast doctor`) |
 | `internal/web` | Single-file Smart TV viewer (`viewer.html`) and Laptop Control Panel (`control.html`) embedded in the binary |
 
 The encoder is chosen in this order: `vah264enc` (VA-API, accepts DMA-BUF frames from PipeWire), `nvh264enc`, `x264enc`.
@@ -80,7 +105,6 @@ niri msg action clear-dynamic-cast-target
 - A 60 Hz TV panel caps the useful frame rate at 60 fps.
 - 4K at 60 fps may exceed what a TV browser can decode in real time. Use `gaming` for latency and `cinema` for quality.
 - Wi-Fi quality decides latency. A 5 GHz network close to the router is strongly recommended.
-- Both the TV viewer page and the laptop control panel are drafts without a design direction.
 
 ## License
 

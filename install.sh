@@ -92,10 +92,28 @@ install_binary() {
     exit 1
   fi
   ver="${tag#v}"
-  tar_url="https://github.com/$REPO/releases/download/$tag/niricast_${ver}_linux_${goarch}.tar.gz"
+  archive="niricast_${ver}_linux_${goarch}.tar.gz"
+  tar_url="https://github.com/$REPO/releases/download/$tag/$archive"
+  checksum_url="https://github.com/$REPO/releases/download/$tag/checksums.txt"
   echo "Downloading $tar_url..."
-  curl -fsSL "$tar_url" -o "$tmp_dir/niricast.tar.gz"
-  tar -xzf "$tmp_dir/niricast.tar.gz" -C "$tmp_dir"
+  curl -fsSL "$tar_url" -o "$tmp_dir/$archive"
+  if curl -fsSL "$checksum_url" -o "$tmp_dir/checksums.txt" 2>/dev/null; then
+    expected="$(awk -v f="$archive" '$2 == f || $2 == ("*" f) { print $1; exit }' "$tmp_dir/checksums.txt")"
+    if [ -n "$expected" ]; then
+      if command -v sha256sum >/dev/null 2>&1; then
+        actual="$(sha256sum "$tmp_dir/$archive" | awk '{print $1}')"
+      elif command -v shasum >/dev/null 2>&1; then
+        actual="$(shasum -a 256 "$tmp_dir/$archive" | awk '{print $1}')"
+      else
+        actual=""
+      fi
+      if [ -n "$actual" ] && [ "$actual" != "$expected" ]; then
+        echo "Checksum mismatch for $archive (expected $expected, got $actual)." >&2
+        exit 1
+      fi
+    fi
+  fi
+  tar -xzf "$tmp_dir/$archive" -C "$tmp_dir"
   install -m 755 "$tmp_dir/niricast" "$BIN_DIR/niricast"
   if [ -f "$tmp_dir/packaging/niricast.desktop" ]; then
     install -m 644 "$tmp_dir/packaging/niricast.desktop" "$APP_DIR/niricast.desktop"
