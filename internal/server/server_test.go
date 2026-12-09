@@ -346,7 +346,7 @@ func TestLoopbackIsolationAndSessionPIN(t *testing.T) {
 		}
 
 		// Loopback /api/status -> 200 and exposes pairing_pin for laptop control panel
-		localReq := httptest.NewRequest(http.MethodGet, "/api/status", nil)
+		localReq := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:3131/api/status", nil)
 		localReq.RemoteAddr = "127.0.0.1:44448"
 		localRec := httptest.NewRecorder()
 		srv.Handler().ServeHTTP(localRec, localReq)
@@ -464,7 +464,7 @@ func TestTVAudioOnlyEndpoint(t *testing.T) {
 	}
 
 	// Loopback enables TV Audio Only.
-	req := httptest.NewRequest(http.MethodPost, "/api/audio/tv-only", bytes.NewBufferString(`{"enabled":true}`))
+	req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:3131/api/audio/tv-only", bytes.NewBufferString(`{"enabled":true}`))
 	req.RemoteAddr = "127.0.0.1:52001"
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, req)
@@ -480,7 +480,7 @@ func TestTVAudioOnlyEndpoint(t *testing.T) {
 	}
 
 	// Loopback disables TV Audio Only.
-	req2 := httptest.NewRequest(http.MethodPost, "/api/audio/tv-only", bytes.NewBufferString(`{"enabled":false}`))
+	req2 := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:3131/api/audio/tv-only", bytes.NewBufferString(`{"enabled":false}`))
 	req2.RemoteAddr = "127.0.0.1:52002"
 	rec2 := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec2, req2)
@@ -534,7 +534,7 @@ func TestOriginIPPinningAndUnpair(t *testing.T) {
 	}
 
 	// Loopback /api/status exposes paired_ip, while paired TV /api/status does not leak it
-	localReq := httptest.NewRequest(http.MethodGet, "/api/status", nil)
+	localReq := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:3131/api/status", nil)
 	localReq.RemoteAddr = "127.0.0.1:43000"
 	localRec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(localRec, localReq)
@@ -572,7 +572,7 @@ func TestOriginIPPinningAndUnpair(t *testing.T) {
 	}
 
 	// Loopback unpair clears paired_ip, rotates session token AND rotates pairing PIN
-	unpairReq := httptest.NewRequest(http.MethodPost, "/api/unpair", nil)
+	unpairReq := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:3131/api/unpair", nil)
 	unpairReq.RemoteAddr = "127.0.0.1:43003"
 	unpairRec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(unpairRec, unpairReq)
@@ -633,7 +633,7 @@ func TestSecurityHeadersAndBodyLimits(t *testing.T) {
 		{"LAN viewer", srv.ViewerHandler(), "/"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodGet, tc.path, nil)
+			req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:3131"+tc.path, nil)
 			req.RemoteAddr = "127.0.0.1:45000"
 			rec := httptest.NewRecorder()
 			tc.handler.ServeHTTP(rec, req)
@@ -654,7 +654,7 @@ func TestSecurityHeadersAndBodyLimits(t *testing.T) {
 
 	// Oversized JSON body (> 1 KiB) on /api/profile must be rejected
 	oversized := `{"profile":"` + strings.Repeat("a", 2048) + `"}`
-	req := httptest.NewRequest(http.MethodPost, "/api/profile", bytes.NewBufferString(oversized))
+	req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:3131/api/profile", bytes.NewBufferString(oversized))
 	req.RemoteAddr = "127.0.0.1:45001"
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, req)
@@ -690,7 +690,7 @@ func TestOnDemandLANListenerToggle(t *testing.T) {
 	}
 
 	// Loopback opens LAN port
-	openReq := httptest.NewRequest(http.MethodPost, "/api/lan", bytes.NewBufferString(`{"enabled":true}`))
+	openReq := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:3131/api/lan", bytes.NewBufferString(`{"enabled":true}`))
 	openReq.RemoteAddr = "127.0.0.1:44001"
 	openRec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(openRec, openReq)
@@ -716,7 +716,7 @@ func TestOnDemandLANListenerToggle(t *testing.T) {
 	}
 
 	// Loopback closes LAN port -> TCP port actually closes
-	closeReq := httptest.NewRequest(http.MethodPost, "/api/lan", bytes.NewBufferString(`{"enabled":false}`))
+	closeReq := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:3131/api/lan", bytes.NewBufferString(`{"enabled":false}`))
 	closeReq.RemoteAddr = "127.0.0.1:44002"
 	closeRec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(closeRec, closeReq)

@@ -111,7 +111,7 @@ for line in sys.stdin:
 	srv.mu.Unlock()
 
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/api/profile", bytes.NewBufferString(`{"profile":"cinema"}`))
+	req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:3131/api/profile", bytes.NewBufferString(`{"profile":"cinema"}`))
 	req.RemoteAddr = "127.0.0.1:43210"
 	srv.Handler().ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -128,7 +128,7 @@ for line in sys.stdin:
 	}
 
 	rec2 := httptest.NewRecorder()
-	req2 := httptest.NewRequest(http.MethodPost, "/api/fps", bytes.NewBufferString(`{"fps":30}`))
+	req2 := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:3131/api/fps", bytes.NewBufferString(`{"fps":30}`))
 	req2.RemoteAddr = "127.0.0.1:43210"
 	srv.Handler().ServeHTTP(rec2, req2)
 	if rec2.Code != http.StatusOK {

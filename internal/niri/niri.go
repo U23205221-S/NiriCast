@@ -7,7 +7,20 @@ import (
 	"os/exec"
 	"sort"
 	"strconv"
+	"strings"
 )
+
+func validateNiriArg(field, val string) error {
+	if strings.HasPrefix(val, "-") {
+		return fmt.Errorf("invalid %s %q: must not start with '-'", field, val)
+	}
+	for _, r := range val {
+		if r < 0x20 || r == 0x7f || r == ' ' || r == '\t' {
+			return fmt.Errorf("invalid %s %q: contains whitespace or control characters", field, val)
+		}
+	}
+	return nil
+}
 
 // Runner executes a niri CLI command and returns its combined output.
 type Runner func(ctx context.Context, args ...string) ([]byte, error)
@@ -86,6 +99,9 @@ func (c *Controller) SetDynamicCastMonitor(ctx context.Context) error {
 func (c *Controller) SetDynamicCastMonitorName(ctx context.Context, output string) error {
 	args := []string{"msg", "action", "set-dynamic-cast-monitor"}
 	if output != "" {
+		if err := validateNiriArg("output", output); err != nil {
+			return fmt.Errorf("niri set-dynamic-cast-monitor: %w", err)
+		}
 		args = append(args, output)
 	}
 	out, err := c.run(ctx, args...)
@@ -170,6 +186,9 @@ func (c *Controller) MoveWindowToMonitor(ctx context.Context, id uint64, output 
 	if output == "" {
 		return fmt.Errorf("niri move-window-to-monitor: output name is required")
 	}
+	if err := validateNiriArg("output", output); err != nil {
+		return fmt.Errorf("niri move-window-to-monitor: %w", err)
+	}
 	args := []string{"msg", "action", "move-window-to-monitor"}
 	if id > 0 {
 		args = append(args, "--id", strconv.FormatUint(id, 10))
@@ -187,6 +206,9 @@ func (c *Controller) SetOutputEnabled(ctx context.Context, output string, enable
 	if output == "" {
 		return fmt.Errorf("niri output: output name is required")
 	}
+	if err := validateNiriArg("output", output); err != nil {
+		return fmt.Errorf("niri output: %w", err)
+	}
 	state := "off"
 	if enabled {
 		state = "on"
@@ -202,6 +224,12 @@ func (c *Controller) SetOutputEnabled(ctx context.Context, output string, enable
 func (c *Controller) SetOutputMode(ctx context.Context, output string, mode string) error {
 	if output == "" || mode == "" {
 		return fmt.Errorf("niri output mode: output and mode are required")
+	}
+	if err := validateNiriArg("output", output); err != nil {
+		return fmt.Errorf("niri output mode: %w", err)
+	}
+	if err := validateNiriArg("mode", mode); err != nil {
+		return fmt.Errorf("niri output mode: %w", err)
 	}
 	out, err := c.run(ctx, "msg", "output", output, "mode", mode)
 	if err != nil {

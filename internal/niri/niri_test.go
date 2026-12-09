@@ -183,3 +183,33 @@ func TestControllerTargetedCastAndListing(t *testing.T) {
 		}
 	})
 }
+
+func TestRejectsFlagLikeAndControlArguments(t *testing.T) {
+	called := false
+	ctrl := niri.NewController(func(_ context.Context, _ ...string) ([]byte, error) {
+		called = true
+		return nil, nil
+	})
+
+	badValues := []string{"--help", "-v", "HDMI 1", "Virtual-1\n"}
+	for _, bad := range badValues {
+		t.Run("output="+bad, func(t *testing.T) {
+			called = false
+			if err := ctrl.SetDynamicCastMonitorName(context.Background(), bad); err == nil {
+				t.Fatalf("SetDynamicCastMonitorName(%q) expected error", bad)
+			}
+			if err := ctrl.MoveWindowToMonitor(context.Background(), 1, bad); err == nil {
+				t.Fatalf("MoveWindowToMonitor(%q) expected error", bad)
+			}
+			if err := ctrl.SetOutputEnabled(context.Background(), bad, true); err == nil {
+				t.Fatalf("SetOutputEnabled(%q) expected error", bad)
+			}
+			if err := ctrl.SetOutputMode(context.Background(), "Virtual-1", bad); err == nil {
+				t.Fatalf("SetOutputMode(mode=%q) expected error", bad)
+			}
+			if called {
+				t.Fatalf("runner must not be invoked for invalid argument %q", bad)
+			}
+		})
+	}
+}
