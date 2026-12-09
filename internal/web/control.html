@@ -45,11 +45,15 @@
     }
 
     .shell {
-      max-width: 1240px;
+      max-width: 1620px;
       margin: 0 auto;
       display: flex;
       flex-direction: column;
-      gap: clamp(18px, 2.4vw, 26px);
+      gap: clamp(14px, 1.8vw, 20px);
+    }
+
+    [hidden] {
+      display: none !important;
     }
 
     header {
@@ -111,27 +115,62 @@
       background: rgba(180, 231, 199, 0.08);
     }
 
+    .lang-switch {
+      display: inline-flex;
+      padding: 3px;
+      gap: 3px;
+      background: var(--bg);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-sm);
+    }
+
+    .lang-btn {
+      min-height: 32px;
+      min-width: 40px;
+      padding: 4px 10px;
+      font-family: ui-monospace, "JetBrains Mono", SFMono-Regular, Menlo, monospace;
+      font-size: 0.78rem;
+      font-weight: 700;
+      justify-content: center;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--muted);
+    }
+
+    .lang-btn:hover {
+      background: var(--surface-alt);
+      border-color: var(--border);
+      color: var(--fg);
+    }
+
+    .lang-btn[aria-pressed="true"] {
+      background: var(--selection);
+      border-color: var(--accent);
+      border-width: 1px;
+      color: var(--accent-shimmer);
+    }
+
     .grid {
       display: grid;
       grid-template-columns: 1fr;
       gap: 16px;
-      align-items: start;
+      align-items: stretch;
     }
 
     @media (min-width: 640px) {
       .grid {
         grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 20px;
+        gap: 18px;
       }
       .panel-sources {
         grid-column: 1 / -1;
       }
     }
 
-    @media (min-width: 1024px) {
+    @media (min-width: 1080px) {
       .grid {
-        grid-template-columns: 330px 1fr 310px;
-        gap: 22px;
+        grid-template-columns: minmax(340px, 390px) minmax(0, 1.5fr) minmax(310px, 360px);
+        gap: 20px;
       }
       .panel-sources {
         grid-column: auto;
@@ -204,6 +243,11 @@
     .segmented button {
       border-color: transparent;
       background: transparent;
+      flex-direction: column;
+      align-items: flex-start;
+      justify-content: center;
+      gap: 2px;
+      padding: 10px 12px;
     }
 
     .segmented button:hover {
@@ -257,13 +301,13 @@
     }
 
     .metric-card {
-      padding: 10px;
+      padding: 10px 8px;
       border-radius: var(--radius-sm);
       background: var(--bg);
       border: 1px solid var(--border-subtle);
       display: flex;
       flex-direction: column;
-      gap: 2px;
+      gap: 3px;
       min-width: 0;
     }
 
@@ -277,7 +321,7 @@
 
     .metric-val {
       font-family: ui-monospace, "JetBrains Mono", SFMono-Regular, Menlo, monospace;
-      font-size: 0.88rem;
+      font-size: 0.82rem;
       font-weight: 700;
       color: var(--gold);
       font-variant-numeric: tabular-nums;
@@ -346,7 +390,8 @@
     }
 
     .panel-footer {
-      padding-top: 12px;
+      margin-top: auto;
+      padding-top: 14px;
       border-top: 1px solid var(--border-subtle);
       display: flex;
       align-items: center;
@@ -447,6 +492,19 @@
       gap: 8px;
     }
 
+    #list-windows {
+      max-height: 320px;
+      overflow-y: auto;
+      padding-right: 4px;
+    }
+
+    @media (min-width: 1400px) {
+      #list-outputs {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+    }
+
     .target-btn {
       width: 100%;
       flex-direction: column;
@@ -460,12 +518,16 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 8px;
+      gap: 10px;
+      min-width: 0;
     }
 
     .target-title {
       font-weight: 600;
-      word-break: break-word;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      min-width: 0;
     }
 
     .target-tag {
@@ -564,89 +626,93 @@
   <div class="shell">
     <header>
       <div class="brand">
-        <h1>NiriCast Studio Control</h1>
-        <p>Manage Niri screen-cast target, quality profile, frame rate, and Smart TV pairing.</p>
+        <h1 data-i18n="brandTitle">NiriCast Studio Control</h1>
+        <p data-i18n="brandSubtitle">Manage Niri screen-cast target, quality profile, frame rate, and Smart TV pairing.</p>
       </div>
       <div class="status-strip" aria-live="polite">
         <span id="badge-portal" class="badge" data-ready="false">Portal: Checking</span>
         <span id="badge-encoder" class="badge">Encoder: --</span>
         <span id="badge-peers" class="badge">TV Viewers: 0</span>
+        <div class="lang-switch" role="group" aria-label="Language">
+          <button id="btn-lang-en" class="lang-btn" type="button" aria-pressed="true">EN</button>
+          <button id="btn-lang-es" class="lang-btn" type="button" aria-pressed="false">ES</button>
+        </div>
       </div>
     </header>
 
     <div id="setup-progress" class="setup-steps" aria-label="Connection progress">
       <div id="step-portal" class="step-item" data-done="false" data-current="true">
         <span class="step-num">1</span>
-        <span>Approve Niri screen portal</span>
+        <span data-i18n="stepPortal">Approve Niri screen portal</span>
       </div>
       <div id="step-tv" class="step-item" data-done="false" data-current="false">
         <span class="step-num">2</span>
-        <span>Scan QR or enter PIN on Smart TV</span>
+        <span data-i18n="stepTV">Scan QR or enter PIN on Smart TV</span>
       </div>
       <div id="step-live" class="step-item" data-done="false" data-current="false">
         <span class="step-num">3</span>
-        <span>Streaming live</span>
+        <span data-i18n="stepLive">Streaming live</span>
       </div>
     </div>
 
-    <div id="global-alert" class="state-banner" data-state="loading" role="status" aria-live="polite">
+    <div id="global-alert" class="state-banner" data-state="loading" role="status" aria-live="polite" data-i18n="loadingStatus">
       Loading NiriCast status...
     </div>
 
     <main class="grid">
       <section class="panel" aria-labelledby="heading-quality">
         <div>
-          <h2 id="heading-quality" class="panel-title">Stream Profile &amp; FPS</h2>
-          <p class="panel-subtitle">Changes apply immediately to active TV viewers.</p>
+          <h2 id="heading-quality" class="panel-title" data-i18n="qualityTitle">Stream Profile &amp; FPS</h2>
+          <p class="panel-subtitle" data-i18n="qualitySubtitle">Changes apply immediately to active TV viewers.</p>
         </div>
 
         <div class="field-group">
-          <span class="field-label">Encoding Profile</span>
+          <span class="field-label" data-i18n="labelProfile">Encoding Profile</span>
           <div class="segmented">
             <button id="btn-profile-gaming" type="button" aria-pressed="true">
-              <span>Gaming</span>
-              <span class="btn-meta">Low lat</span>
+              <span data-i18n="gaming">Gaming</span>
+              <span class="btn-meta" data-i18n="gamingMeta">Low lat</span>
             </button>
             <button id="btn-profile-cinema" type="button" aria-pressed="false">
-              <span>Cinema 4K</span>
+              <span data-i18n="cinema">Cinema 4K</span>
               <span class="btn-meta">16 Mbps</span>
             </button>
           </div>
         </div>
 
         <div class="field-group">
-          <span class="field-label">Target Frame Rate</span>
+          <span class="field-label" data-i18n="labelFPS">Target Frame Rate</span>
           <div class="segmented">
             <button id="btn-fps-30" type="button" aria-pressed="false">
               <span>30 fps</span>
-              <span class="btn-meta">30 Hz TVs</span>
+              <span class="btn-meta" data-i18n="fps30Meta">30 Hz TVs</span>
             </button>
             <button id="btn-fps-60" type="button" aria-pressed="true">
               <span>60 fps</span>
-              <span class="btn-meta">Smooth</span>
+              <span class="btn-meta" data-i18n="fps60Meta">Smooth</span>
             </button>
           </div>
         </div>
 
         <div class="field-group">
-          <span class="field-label">Audio Output (Auto-restores on exit)</span>
+          <span class="field-label" data-i18n="labelAudio">Audio Output (Auto-restores on exit)</span>
           <div class="segmented">
             <button id="btn-audio-tv" type="button" aria-pressed="false">
-              <span>TV Audio</span>
-              <span class="btn-meta">Mute PC</span>
+              <span data-i18n="audioTV">TV Audio</span>
+              <span class="btn-meta" data-i18n="audioTVMeta">Mute PC</span>
             </button>
             <button id="btn-audio-laptop" type="button" aria-pressed="true">
-              <span>Laptop</span>
-              <span class="btn-meta">Default</span>
+              <span data-i18n="audioLaptop">Laptop</span>
+              <span class="btn-meta" data-i18n="audioLaptopMeta">Default</span>
             </button>
           </div>
         </div>
 
         <div class="field-group">
-          <span class="field-label">Live Telemetry</span>
+          <span class="field-label" data-i18n="labelTelemetry">Live Telemetry</span>
           <div id="telemetry-text" class="telemetry-grid" aria-live="polite">
             <div class="metric-card">
-              <span class="metric-label">Bitrate</span>
+              <span class="metric-label" data-i18n="metricBitrate">Bitrate</span>
               <span id="metric-bitrate" class="metric-val">-- Mbps</span>
             </div>
             <div class="metric-card">
@@ -654,7 +720,7 @@
               <span id="metric-fps" class="metric-val">60</span>
             </div>
             <div class="metric-card">
-              <span class="metric-label">Target</span>
+              <span class="metric-label" data-i18n="metricTarget">Target</span>
               <span id="metric-target" class="metric-val">monitor</span>
             </div>
           </div>
@@ -664,40 +730,40 @@
       <section class="panel panel-sources" aria-labelledby="heading-sources">
         <div class="panel-header">
           <div>
-            <h2 id="heading-sources" class="panel-title">Niri Dynamic Cast Source</h2>
-            <p class="panel-subtitle">Switch the shared monitor or window on the fly.</p>
+            <h2 id="heading-sources" class="panel-title" data-i18n="sourcesTitle">Niri Dynamic Cast Source</h2>
+            <p class="panel-subtitle" data-i18n="sourcesSubtitle">Switch the shared monitor or window on the fly.</p>
           </div>
-          <button id="btn-refresh-targets" class="btn-subtle" type="button">Refresh Sources</button>
+          <button id="btn-refresh-targets" class="btn-subtle" type="button" data-i18n="refreshSources">Refresh Sources</button>
         </div>
 
         <div class="field-group">
-          <span class="field-label">Extended TV Display (Virtual-1)</span>
+          <span class="field-label" data-i18n="labelExtended">Extended TV Display (Virtual-1)</span>
           <div class="segmented">
             <button id="btn-ext-on" type="button" data-active="false">
-              <span>Extended TV On</span>
-              <span class="btn-meta">1080p60 + cast</span>
+              <span data-i18n="extOn">Extended TV On</span>
+              <span class="btn-meta" data-i18n="extOnMeta">1080p60 + cast</span>
             </button>
             <button id="btn-ext-off" type="button" data-active="true">
-              <span>Extended TV Off</span>
-              <span class="btn-meta">Mirror laptop</span>
+              <span data-i18n="extOff">Extended TV Off</span>
+              <span class="btn-meta" data-i18n="extOffMeta">Mirror laptop</span>
             </button>
           </div>
         </div>
 
         <div class="field-group">
-          <span class="field-label">Quick Cast Actions</span>
+          <span class="field-label" data-i18n="labelQuickCast">Quick Cast Actions</span>
           <div class="btn-row">
             <button id="btn-cast-monitor" type="button" data-active="true">
-              <span>Focused Monitor</span>
-              <span class="btn-meta">Full screen</span>
+              <span data-i18n="castMonitor">Focused Monitor</span>
+              <span class="btn-meta" data-i18n="castMonitorMeta">Full screen</span>
             </button>
             <button id="btn-cast-window" type="button" data-active="false">
-              <span>Focused Window</span>
-              <span class="btn-meta">Active app</span>
+              <span data-i18n="castWindow">Focused Window</span>
+              <span class="btn-meta" data-i18n="castWindowMeta">Active app</span>
             </button>
             <button id="btn-cast-clear" class="btn-caution" type="button" data-active="false">
-              <span>Pause Stream</span>
-              <span class="btn-meta">Blank screen</span>
+              <span data-i18n="pauseStream">Pause Stream</span>
+              <span class="btn-meta" data-i18n="pauseStreamMeta">Blank screen</span>
             </button>
           </div>
         </div>
@@ -707,25 +773,25 @@
         </div>
 
         <div class="field-group">
-          <span class="field-label">Monitors (<span id="count-outputs">0</span>)</span>
+          <span class="field-label"><span data-i18n="labelMonitors">Monitors</span> (<span id="count-outputs">0</span>)</span>
           <div id="list-outputs" class="target-list" data-state="empty"></div>
         </div>
 
         <div class="field-group">
-          <span class="field-label">Open Windows (<span id="count-windows">0</span>)</span>
+          <span class="field-label"><span data-i18n="labelWindows">Open Windows</span> (<span id="count-windows">0</span>)</span>
           <div id="list-windows" class="target-list" data-state="empty"></div>
         </div>
 
         <div class="panel-footer">
-          <span class="panel-subtitle">Need to re-select <strong>niri Dynamic Cast Target</strong>?</span>
-          <button id="btn-reset-portal" class="btn-caution" type="button">Re-pick Portal Source</button>
+          <span class="panel-subtitle" data-i18n="portalHint">Need to re-select niri Dynamic Cast Target?</span>
+          <button id="btn-reset-portal" class="btn-caution" type="button" data-i18n="repickPortal">Re-pick Portal Source</button>
         </div>
       </section>
 
       <section class="panel" aria-labelledby="heading-tv">
         <div>
-          <h2 id="heading-tv" class="panel-title">Connect Smart TV</h2>
-          <p class="panel-subtitle">Scan with your phone or open the address in your TV browser.</p>
+          <h2 id="heading-tv" class="panel-title" data-i18n="tvTitle">Connect Smart TV</h2>
+          <p class="panel-subtitle" data-i18n="tvSubtitle">Scan with your phone or open the address in your TV browser.</p>
         </div>
 
         <div class="qr-box">
@@ -733,19 +799,19 @@
         </div>
 
         <div class="field-group" id="pairing-pin-group" hidden>
-          <span class="field-label">Session PIN (manual TV entry)</span>
+          <span class="field-label" data-i18n="labelPIN">Session PIN (manual TV entry)</span>
           <code id="pairing-pin" class="url-code pin-code">----</code>
         </div>
 
         <div class="field-group">
-          <label for="select-lan-url" class="field-label">LAN Address</label>
+          <label for="select-lan-url" class="field-label" data-i18n="labelLAN">LAN Address</label>
           <select id="select-lan-url" aria-label="Select LAN address" hidden></select>
           <code id="tv-url-display" class="url-code">http://localhost:3131</code>
         </div>
 
         <div class="btn-row">
-          <button id="btn-copy-url" type="button">Copy Address</button>
-          <a id="link-open-viewer" class="link-btn" href="/" target="_blank" rel="noopener">Open TV View</a>
+          <button id="btn-copy-url" type="button" data-i18n="copyAddress">Copy Address</button>
+          <a id="link-open-viewer" class="link-btn" href="/" target="_blank" rel="noopener" data-i18n="openTVView">Open TV View</a>
         </div>
       </section>
     </main>
@@ -792,6 +858,165 @@
       const selectLanUrl = document.getElementById("select-lan-url");
       const tvUrlDisplay = document.getElementById("tv-url-display");
       const btnCopyUrl = document.getElementById("btn-copy-url");
+      const btnLangEn = document.getElementById("btn-lang-en");
+      const btnLangEs = document.getElementById("btn-lang-es");
+
+      const I18N = {
+        en: {
+          brandTitle: "NiriCast Studio Control",
+          brandSubtitle: "Manage Niri screen-cast target, quality profile, frame rate, and Smart TV pairing.",
+          stepPortal: "Approve Niri screen portal",
+          stepTV: "Scan QR or enter PIN on Smart TV",
+          stepLive: "Streaming live",
+          loadingStatus: "Loading NiriCast status...",
+          qualityTitle: "Stream Profile & FPS",
+          qualitySubtitle: "Changes apply immediately to active TV viewers.",
+          labelProfile: "Encoding Profile",
+          gaming: "Gaming",
+          gamingMeta: "Low lat",
+          cinema: "Cinema 4K",
+          labelFPS: "Target Frame Rate",
+          fps30Meta: "30 Hz TVs",
+          fps60Meta: "Smooth",
+          labelAudio: "Audio Output (Auto-restores on exit)",
+          audioTV: "TV Audio",
+          audioTVMeta: "Mute PC",
+          audioLaptop: "Laptop",
+          audioLaptopMeta: "Default",
+          labelTelemetry: "Live Telemetry",
+          metricBitrate: "Bitrate",
+          metricTarget: "Target",
+          sourcesTitle: "Niri Dynamic Cast Source",
+          sourcesSubtitle: "Switch the shared monitor or window on the fly.",
+          refreshSources: "Refresh Sources",
+          labelExtended: "Extended TV Display (Virtual-1)",
+          extOn: "Extended TV On",
+          extOnMeta: "1080p60 + cast",
+          extOff: "Extended TV Off",
+          extOffMeta: "Mirror laptop",
+          labelQuickCast: "Quick Cast Actions",
+          castMonitor: "Focused Monitor",
+          castMonitorMeta: "Full screen",
+          castWindow: "Focused Window",
+          castWindowMeta: "Active app",
+          pauseStream: "Pause Stream",
+          pauseStreamMeta: "Blank screen",
+          labelMonitors: "Monitors",
+          labelWindows: "Open Windows",
+          portalHint: "Need to re-select niri Dynamic Cast Target?",
+          repickPortal: "Re-pick Portal Source",
+          tvTitle: "Connect Smart TV",
+          tvSubtitle: "Scan with your phone or open the address in your TV browser.",
+          labelPIN: "Session PIN (manual TV entry)",
+          labelLAN: "LAN Address",
+          copyAddress: "Copy Address",
+          copied: "Copied",
+          openTVView: "Open TV View",
+          portalReady: "Portal: Ready (node ",
+          portalWaiting: "Portal: Waiting for screen permission",
+          encoderPrefix: "Encoder: ",
+          viewersPrefix: "TV Viewers: ",
+          loadingTargets: "Loading Niri monitors and windows...",
+          noMonitors: "No active Niri monitors detected.",
+          noWindows: "No open Niri windows found.",
+          focused: " | Focused",
+          toTV: "To TV",
+          toLaptop: "To Laptop"
+        },
+        es: {
+          brandTitle: "Panel de Control NiriCast",
+          brandSubtitle: "Gestiona la fuente de Niri, perfil de calidad, FPS, audio y vinculacion con el Smart TV.",
+          stepPortal: "Aprobar permiso de pantalla en Niri",
+          stepTV: "Escanear QR o ingresar PIN en el Smart TV",
+          stepLive: "Transmitiendo en vivo",
+          loadingStatus: "Cargando estado de NiriCast...",
+          qualityTitle: "Perfil y FPS",
+          qualitySubtitle: "Los cambios se aplican al instante en el Smart TV.",
+          labelProfile: "Perfil de codificacion",
+          gaming: "Gaming",
+          gamingMeta: "Baja lat.",
+          cinema: "Cinema 4K",
+          labelFPS: "Cuadros por segundo",
+          fps30Meta: "TVs 30 Hz",
+          fps60Meta: "Fluido",
+          labelAudio: "Salida de audio (se restaura al salir)",
+          audioTV: "Solo TV",
+          audioTVMeta: "Silencia PC",
+          audioLaptop: "Laptop",
+          audioLaptopMeta: "Predet.",
+          labelTelemetry: "Telemetria en vivo",
+          metricBitrate: "Bitrate",
+          metricTarget: "Fuente",
+          sourcesTitle: "Fuente dinamica de Niri",
+          sourcesSubtitle: "Cambia el monitor o ventana compartida al instante.",
+          refreshSources: "Actualizar",
+          labelExtended: "Pantalla extendida TV (Virtual-1)",
+          extOn: "Extender TV",
+          extOnMeta: "1080p60 + cast",
+          extOff: "Apagar ext.",
+          extOffMeta: "Duplicar PC",
+          labelQuickCast: "Acciones rapidas",
+          castMonitor: "Monitor activo",
+          castMonitorMeta: "Pantalla comp.",
+          castWindow: "Ventana activa",
+          castWindowMeta: "App en foco",
+          pauseStream: "Pausar envio",
+          pauseStreamMeta: "Pantalla negra",
+          labelMonitors: "Monitores",
+          labelWindows: "Ventanas abiertas",
+          portalHint: "Necesitas volver a elegir niri Dynamic Cast Target?",
+          repickPortal: "Reelegir fuente Portal",
+          tvTitle: "Conectar Smart TV",
+          tvSubtitle: "Escanea el QR o abre la direccion en el navegador del TV.",
+          labelPIN: "PIN de sesion (ingreso manual)",
+          labelLAN: "Direccion LAN",
+          copyAddress: "Copiar URL",
+          copied: "Copiado",
+          openTVView: "Abrir vista TV",
+          portalReady: "Portal: Listo (nodo ",
+          portalWaiting: "Portal: Esperando permiso de pantalla",
+          encoderPrefix: "Codificador: ",
+          viewersPrefix: "TVs conectados: ",
+          loadingTargets: "Cargando monitores y ventanas de Niri...",
+          noMonitors: "No se detectaron monitores activos en Niri.",
+          noWindows: "No se encontraron ventanas abiertas en Niri.",
+          focused: " | Activa",
+          toTV: "Al TV",
+          toLaptop: "Al Laptop"
+        }
+      };
+
+      let currentLang = "en";
+      try {
+        const savedLang = window.localStorage && window.localStorage.getItem("niricast_lang");
+        if (savedLang === "es" || savedLang === "en") currentLang = savedLang;
+      } catch (_e) {}
+
+      function t(key) {
+        const dict = I18N[currentLang] || I18N.en;
+        return dict[key] || I18N.en[key] || key;
+      }
+
+      let lastStatusData = null;
+
+      function applyLang(lang) {
+        currentLang = lang === "es" ? "es" : "en";
+        document.documentElement.lang = currentLang;
+        try {
+          if (window.localStorage) window.localStorage.setItem("niricast_lang", currentLang);
+        } catch (_e) {}
+        btnLangEn.setAttribute("aria-pressed", currentLang === "en" ? "true" : "false");
+        btnLangEs.setAttribute("aria-pressed", currentLang === "es" ? "true" : "false");
+        document.querySelectorAll("[data-i18n]").forEach(function (el) {
+          const key = el.getAttribute("data-i18n");
+          if (key) el.textContent = t(key);
+        });
+        if (lastStatusData) renderStatus(lastStatusData);
+        fetchTargets();
+      }
+
+      btnLangEn.addEventListener("click", function () { applyLang("en"); });
+      btnLangEs.addEventListener("click", function () { applyLang("es"); });
 
       let currentCastTarget = "monitor";
       let selectedLanUrl = "";
@@ -809,15 +1034,16 @@
       }
 
       function renderStatus(st) {
+        lastStatusData = st;
         setBanner(globalAlert, "ready", "");
         const ready = Boolean(st.portal_ready);
         badgePortal.setAttribute("data-ready", ready ? "true" : "false");
         badgePortal.textContent = ready
-          ? "Portal: Ready (node " + (st.node_id || "-") + ")"
-          : "Portal: Waiting for screen permission";
-        badgeEncoder.textContent = "Encoder: " + (st.encoder || "auto");
+          ? t("portalReady") + (st.node_id || "-") + ")"
+          : t("portalWaiting");
+        badgeEncoder.textContent = t("encoderPrefix") + (st.encoder || "auto");
         const peers = Number(st.connected_peers || 0);
-        badgePeers.textContent = "TV Viewers: " + String(peers);
+        badgePeers.textContent = t("viewersPrefix") + String(peers);
 
         // Zeigarnik onboarding progress bar: visible until both portal and TV viewer are active.
         const isLive = ready && peers > 0;
@@ -891,8 +1117,8 @@
         const text = tvUrlDisplay.textContent;
         if (navigator.clipboard && navigator.clipboard.writeText) {
           navigator.clipboard.writeText(text).then(function () {
-            btnCopyUrl.textContent = "Copied";
-            setTimeout(function () { btnCopyUrl.textContent = "Copy Address"; }, 1500);
+            btnCopyUrl.textContent = t("copied");
+            setTimeout(function () { btnCopyUrl.textContent = t("copyAddress"); }, 1500);
           });
         }
       });
@@ -970,7 +1196,7 @@
       }
 
       function fetchTargets() {
-        setBanner(targetsState, "loading", "Loading Niri monitors and windows...");
+        setBanner(targetsState, "loading", t("loadingTargets"));
         return fetch("/api/niri/targets")
           .then(function (r) {
             if (!r.ok) throw new Error("HTTP " + r.status);
@@ -997,7 +1223,7 @@
               const emptyOut = document.createElement("div");
               emptyOut.className = "state-banner";
               emptyOut.setAttribute("data-state", "empty");
-              emptyOut.textContent = "No active Niri monitors detected.";
+              emptyOut.textContent = t("noMonitors");
               listOutputs.appendChild(emptyOut);
             } else {
               listOutputs.setAttribute("data-state", "ready");
@@ -1033,7 +1259,7 @@
               const emptyWin = document.createElement("div");
               emptyWin.className = "state-banner";
               emptyWin.setAttribute("data-state", "empty");
-              emptyWin.textContent = "No open Niri windows found.";
+              emptyWin.textContent = t("noWindows");
               listWindows.appendChild(emptyWin);
             } else {
               listWindows.setAttribute("data-state", "ready");
@@ -1051,10 +1277,12 @@
                 top.className = "target-btn-top";
                 const title = document.createElement("span");
                 title.className = "target-title";
-                title.textContent = w.title || w.app_id || ("Window #" + w.id);
+                const fullWinTitle = w.title || w.app_id || ("Window #" + w.id);
+                title.textContent = fullWinTitle;
+                btn.title = fullWinTitle;
                 const meta = document.createElement("span");
                 meta.className = "target-tag";
-                meta.textContent = (w.app_id || "app") + (w.is_focused ? " | Focused" : "");
+                meta.textContent = (w.app_id || "app") + (w.is_focused ? t("focused") : "");
                 top.appendChild(title);
                 top.appendChild(meta);
                 btn.appendChild(top);
@@ -1072,8 +1300,8 @@
                   const sendTV = document.createElement("button");
                   sendTV.type = "button";
                   sendTV.className = "mini-btn";
-                  sendTV.textContent = "To TV";
-                  sendTV.title = "Move window to " + virtualOutputName;
+                  sendTV.textContent = t("toTV");
+                  sendTV.title = t("toTV") + " (" + virtualOutputName + ")";
                   sendTV.addEventListener("click", function () {
                     moveWindowToOutput(w.id, virtualOutputName);
                   });
@@ -1081,8 +1309,8 @@
                   const sendLaptop = document.createElement("button");
                   sendLaptop.type = "button";
                   sendLaptop.className = "mini-btn";
-                  sendLaptop.textContent = "To Laptop";
-                  sendLaptop.title = "Move window to " + primaryOutputName;
+                  sendLaptop.textContent = t("toLaptop");
+                  sendLaptop.title = t("toLaptop") + " (" + primaryOutputName + ")";
                   sendLaptop.addEventListener("click", function () {
                     moveWindowToOutput(w.id, primaryOutputName);
                   });
@@ -1168,7 +1396,8 @@
           });
       });
 
-      fetchStatus().then(fetchTargets);
+      applyLang(currentLang);
+      fetchStatus();
       setInterval(fetchStatus, 3000);
     })();
   </script>
