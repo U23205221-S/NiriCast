@@ -796,19 +796,47 @@
           <p class="panel-subtitle" data-i18n="tvSubtitle">Scan with your phone or open the address in your TV browser.</p>
         </div>
 
-        <div class="qr-box">
-          <img id="qr-img" src="/api/qr.svg" alt="QR code for the Smart TV viewer URL">
+        <div class="field-group" id="lan-control-group">
+          <span class="field-label" data-i18n="labelLANPort">LAN TV Port (Closed by default)</span>
+          <div class="segmented">
+            <button id="btn-lan-open" type="button" aria-pressed="false">
+              <span data-i18n="lanOpen">Open LAN</span>
+              <span class="btn-meta" data-i18n="lanOpenMeta">Allow TV</span>
+            </button>
+            <button id="btn-lan-close" type="button" aria-pressed="true">
+              <span data-i18n="lanClose">Close LAN</span>
+              <span class="btn-meta" data-i18n="lanCloseMeta">Port off</span>
+            </button>
+          </div>
         </div>
 
-        <div class="field-group" id="pairing-pin-group" hidden>
-          <span class="field-label" data-i18n="labelPIN">Session PIN (manual TV entry)</span>
-          <code id="pairing-pin" class="url-code pin-code">----</code>
+        <div id="lan-closed-notice" class="state-banner" data-state="empty" data-i18n="lanClosedNotice">
+          LAN port is closed. Click Open LAN when ready to connect your Smart TV.
         </div>
 
-        <div class="field-group">
-          <label for="select-lan-url" class="field-label" data-i18n="labelLAN">LAN Address</label>
-          <select id="select-lan-url" aria-label="Select LAN address" hidden></select>
-          <code id="tv-url-display" class="url-code">http://localhost:3131</code>
+        <div id="tv-pairing-details" style="display:flex;flex-direction:column;gap:14px;">
+          <div class="qr-box">
+            <img id="qr-img" src="/api/qr.svg" alt="QR code for the Smart TV viewer URL">
+          </div>
+
+          <div class="field-group" id="pairing-pin-group" hidden>
+            <span class="field-label" data-i18n="labelPIN">Session PIN (manual TV entry)</span>
+            <code id="pairing-pin" class="url-code pin-code">----</code>
+          </div>
+
+          <div class="field-group" id="paired-ip-group" hidden>
+            <span class="field-label" data-i18n="labelPairedIP">Paired TV Origin (IP locked)</span>
+            <div class="win-row">
+              <code id="paired-ip-val" class="url-code" style="flex:1;">--</code>
+              <button id="btn-unpair" class="mini-btn btn-caution" type="button" data-i18n="unpairTV">Unpair</button>
+            </div>
+          </div>
+
+          <div class="field-group">
+            <label for="select-lan-url" class="field-label" data-i18n="labelLAN">LAN Address</label>
+            <select id="select-lan-url" aria-label="Select LAN address" hidden></select>
+            <code id="tv-url-display" class="url-code">http://localhost:3131</code>
+          </div>
         </div>
 
         <div class="btn-row">
@@ -855,8 +883,16 @@
       const countWindows = document.getElementById("count-windows");
 
       const qrImg = document.getElementById("qr-img");
+      const lanControlGroup = document.getElementById("lan-control-group");
+      const btnLanOpen = document.getElementById("btn-lan-open");
+      const btnLanClose = document.getElementById("btn-lan-close");
+      const lanClosedNotice = document.getElementById("lan-closed-notice");
+      const tvPairingDetails = document.getElementById("tv-pairing-details");
       const pairingPinGroup = document.getElementById("pairing-pin-group");
       const pairingPinEl = document.getElementById("pairing-pin");
+      const pairedIpGroup = document.getElementById("paired-ip-group");
+      const pairedIpVal = document.getElementById("paired-ip-val");
+      const btnUnpair = document.getElementById("btn-unpair");
       const selectLanUrl = document.getElementById("select-lan-url");
       const tvUrlDisplay = document.getElementById("tv-url-display");
       const btnCopyUrl = document.getElementById("btn-copy-url");
@@ -909,6 +945,14 @@
           repickPortal: "Re-pick Portal Source",
           tvTitle: "Connect Smart TV",
           tvSubtitle: "Scan with your phone or open the address in your TV browser.",
+          labelLANPort: "LAN TV Port (Closed by default)",
+          lanOpen: "Open LAN",
+          lanOpenMeta: "Allow TV",
+          lanClose: "Close LAN",
+          lanCloseMeta: "Port off",
+          lanClosedNotice: "LAN port is closed. Click Open LAN when ready to connect your Smart TV.",
+          labelPairedIP: "Paired TV Origin (IP locked)",
+          unpairTV: "Unpair",
           labelPIN: "Session PIN (manual TV entry)",
           labelLAN: "LAN Address",
           copyAddress: "Copy Address",
@@ -970,6 +1014,14 @@
           repickPortal: "Reelegir fuente Portal",
           tvTitle: "Conectar Smart TV",
           tvSubtitle: "Escanea el QR o abre la direccion en el navegador del TV.",
+          labelLANPort: "Puerto LAN del TV (Cerrado por defecto)",
+          lanOpen: "Abrir LAN",
+          lanOpenMeta: "Permitir TV",
+          lanClose: "Cerrar LAN",
+          lanCloseMeta: "Puerto off",
+          lanClosedNotice: "El puerto LAN esta cerrado. Haz clic en Abrir LAN cuando quieras conectar tu Smart TV.",
+          labelPairedIP: "Origen TV vinculado (IP bloqueada)",
+          unpairTV: "Desvincular",
           labelPIN: "PIN de sesion (ingreso manual)",
           labelLAN: "Direccion LAN",
           copyAddress: "Copiar URL",
@@ -1079,6 +1131,21 @@
         metricFPS.textContent = String(st.fps || 60) + " fps";
         metricTarget.textContent = currentCastTarget.replace(/^monitor:/, "");
         metricTarget.title = currentCastTarget;
+
+        const lanAvail = Boolean(st.lan_available);
+        const lanOpen = Boolean(st.lan_open);
+        lanControlGroup.hidden = !lanAvail;
+        btnLanOpen.setAttribute("aria-pressed", lanOpen ? "true" : "false");
+        btnLanClose.setAttribute("aria-pressed", lanOpen ? "false" : "true");
+        lanClosedNotice.hidden = !lanAvail || lanOpen;
+        tvPairingDetails.hidden = lanAvail && !lanOpen;
+
+        if (st.paired_ip) {
+          pairedIpGroup.hidden = false;
+          pairedIpVal.textContent = st.paired_ip;
+        } else {
+          pairedIpGroup.hidden = true;
+        }
 
         if (st.pairing_pin) {
           pairingPinGroup.hidden = false;
@@ -1378,6 +1445,38 @@
             setBanner(targetsState, "error", "Extended TV failed (" + err.message + "). Ensure vkms is loaded.");
           });
       }
+
+      function setLANEnabled(enabled) {
+        fetch("/api/lan", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ enabled: enabled })
+        })
+          .then(function (r) {
+            if (!r.ok) throw new Error("HTTP " + r.status);
+            return r.json();
+          })
+          .then(renderStatus)
+          .catch(function (err) {
+            setBanner(globalAlert, "error", "Failed to toggle LAN port: " + err.message);
+          });
+      }
+
+      function unpairTV() {
+        fetch("/api/unpair", { method: "POST" })
+          .then(function (r) {
+            if (!r.ok) throw new Error("HTTP " + r.status);
+            return r.json();
+          })
+          .then(renderStatus)
+          .catch(function (err) {
+            setBanner(globalAlert, "error", "Failed to unpair TV: " + err.message);
+          });
+      }
+
+      btnLanOpen.addEventListener("click", function () { setLANEnabled(true); });
+      btnLanClose.addEventListener("click", function () { setLANEnabled(false); });
+      btnUnpair.addEventListener("click", function () { unpairTV(); });
 
       btnCastClear.addEventListener("click", function () { sendNiriCast({ target: "clear" }); });
       btnRefreshTargets.addEventListener("click", function () { fetchTargets(); });

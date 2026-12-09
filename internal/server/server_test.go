@@ -360,11 +360,15 @@ func TestLoopbackIsolationAndSessionPIN(t *testing.T) {
 	})
 
 	t.Run("rate limits repeated failed PIN attempts per IP", func(t *testing.T) {
+		fresh := server.New(server.Options{
+			ViewerHTML: []byte("<html>viewer</html>"),
+			PairingPIN: "4829",
+		})
 		for i := 0; i < 5; i++ {
 			r := httptest.NewRequest(http.MethodPost, "/api/pair", bytes.NewBufferString(`{"pin":"9999"}`))
 			r.RemoteAddr = "192.168.1.77:50000"
 			w := httptest.NewRecorder()
-			srv.ViewerHandler().ServeHTTP(w, r)
+			fresh.ViewerHandler().ServeHTTP(w, r)
 			if w.Code != http.StatusUnauthorized {
 				t.Fatalf("attempt %d status = %d, want 401", i+1, w.Code)
 			}
@@ -372,13 +376,17 @@ func TestLoopbackIsolationAndSessionPIN(t *testing.T) {
 		r := httptest.NewRequest(http.MethodPost, "/api/pair", bytes.NewBufferString(`{"pin":"4829"}`))
 		r.RemoteAddr = "192.168.1.77:50001"
 		w := httptest.NewRecorder()
-		srv.ViewerHandler().ServeHTTP(w, r)
+		fresh.ViewerHandler().ServeHTTP(w, r)
 		if w.Code != http.StatusTooManyRequests {
 			t.Fatalf("6th attempt after 5 failures = %d, want 429", w.Code)
 		}
 	})
 
 	t.Run("enforces atomic rate limit under concurrent PIN bursts", func(t *testing.T) {
+		fresh := server.New(server.Options{
+			ViewerHTML: []byte("<html>viewer</html>"),
+			PairingPIN: "4829",
+		})
 		const burst = 20
 		var unauthorized atomic.Int32
 		var rateLimited atomic.Int32
@@ -390,7 +398,7 @@ func TestLoopbackIsolationAndSessionPIN(t *testing.T) {
 				r := httptest.NewRequest(http.MethodPost, "/api/pair", bytes.NewBufferString(`{"pin":"1111"}`))
 				r.RemoteAddr = "192.168.1.88:50000"
 				w := httptest.NewRecorder()
-				srv.ViewerHandler().ServeHTTP(w, r)
+				fresh.ViewerHandler().ServeHTTP(w, r)
 				switch w.Code {
 				case http.StatusUnauthorized:
 					unauthorized.Add(1)
@@ -485,5 +493,176 @@ func TestTVAudioOnlyEndpoint(t *testing.T) {
 	}
 	if st2.TVAudioOnly {
 		t.Fatal("expected tv_audio_only = false after disabling")
+	}
+}
+
+func TestOriginIPPinningAndUnpair(t *testing.T) {
+	srv := server.New(server.Options{
+		ViewerHTML:  []byte("<html>viewer</html>"),
+		ControlHTML: []byte("<html>control</html>"),
+		PairingPIN:  "7391",
+	})
+
+	// TV 1 pairs successfully from 192.168.1.50
+	pairReq := httptest.NewRequest(http.MethodPost, "/api/pair", bytes.NewBufferString(`{"pin":"7391"}`))
+	pairReq.RemoteAddr = "192.168.1.50:41000"
+	pairRec := httptest.NewRecorder()
+	srv.ViewerHandler().ServeHTTP(pairRec, pairReq)
+	if pairRec.Code != http.StatusOK {
+		t.Fatalf("TV1 pair = %d, want 200", pairRec.Code)
+	}
+	tv1Cookie := pairRec.Result().Cookies()[0]
+
+	// TV 2 (different LAN IP) is rejected with 403 on /, /api/pair, and /api/status even with TV1's cookie!
+	for _, tc := range []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodGet, "/", ""},
+		{http.MethodPost, "/api/pair", `{"pin":"7391"}`},
+		{http.MethodGet, "/api/status", ""},
+	} {
+		r := httptest.NewRequest(tc.method, tc.path, bytes.NewBufferString(tc.body))
+		r.RemoteAddr = "192.168.1.99:42000"
+		r.AddCookie(tv1Cookie)
+		w := httptest.NewRecorder()
+		srv.ViewerHandler().ServeHTTP(w, r)
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("other LAN IP %s %s = %d, want 403", tc.method, tc.path, w.Code)
+		}
+	}
+
+	// Loopback /api/status exposes paired_ip, while paired TV /api/status does not leak it
+	localReq := httptest.NewRequest(http.MethodGet, "/api/status", nil)
+	localReq.RemoteAddr = "127.0.0.1:43000"
+	localRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(localRec, localReq)
+	var localSt server.StatusResponse
+	if err := json.NewDecoder(localRec.Body).Decode(&localSt); err != nil {
+		t.Fatalf("decode local status: %v", err)
+	}
+	if localSt.PairedIP != "192.168.1.50" {
+		t.Fatalf("loopback paired_ip = %q, want 192.168.1.50", localSt.PairedIP)
+	}
+
+	tv1StReq := httptest.NewRequest(http.MethodGet, "/api/status", nil)
+	tv1StReq.RemoteAddr = "192.168.1.50:43001"
+	tv1StReq.AddCookie(tv1Cookie)
+	tv1StRec := httptest.NewRecorder()
+	srv.ViewerHandler().ServeHTTP(tv1StRec, tv1StReq)
+	if tv1StRec.Code != http.StatusOK {
+		t.Fatalf("TV1 /api/status = %d, want 200", tv1StRec.Code)
+	}
+	var tv1St server.StatusResponse
+	if err := json.NewDecoder(tv1StRec.Body).Decode(&tv1St); err != nil {
+		t.Fatalf("decode TV1 status: %v", err)
+	}
+	if tv1St.PairedIP != "" {
+		t.Fatalf("LAN /api/status leaked paired_ip = %q, want empty", tv1St.PairedIP)
+	}
+
+	// Unpair from LAN must be rejected (403)
+	lanUnpair := httptest.NewRequest(http.MethodPost, "/api/unpair", nil)
+	lanUnpair.RemoteAddr = "192.168.1.50:43002"
+	lanUnpairRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(lanUnpairRec, lanUnpair)
+	if lanUnpairRec.Code != http.StatusForbidden {
+		t.Fatalf("LAN POST /api/unpair = %d, want 403", lanUnpairRec.Code)
+	}
+
+	// Loopback unpair clears paired_ip and rotates session token (invalidating TV1's old cookie)
+	unpairReq := httptest.NewRequest(http.MethodPost, "/api/unpair", nil)
+	unpairReq.RemoteAddr = "127.0.0.1:43003"
+	unpairRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(unpairRec, unpairReq)
+	if unpairRec.Code != http.StatusOK {
+		t.Fatalf("loopback POST /api/unpair = %d, want 200", unpairRec.Code)
+	}
+
+	staleReq := httptest.NewRequest(http.MethodGet, "/api/status", nil)
+	staleReq.RemoteAddr = "192.168.1.50:43004"
+	staleReq.AddCookie(tv1Cookie)
+	staleRec := httptest.NewRecorder()
+	srv.ViewerHandler().ServeHTTP(staleRec, staleReq)
+	if staleRec.Code != http.StatusUnauthorized {
+		t.Fatalf("stale TV1 cookie after unpair = %d, want 401", staleRec.Code)
+	}
+
+	// TV 2 can now pair
+	pair2 := httptest.NewRequest(http.MethodPost, "/api/pair", bytes.NewBufferString(`{"pin":"7391"}`))
+	pair2.RemoteAddr = "192.168.1.99:43005"
+	pair2Rec := httptest.NewRecorder()
+	srv.ViewerHandler().ServeHTTP(pair2Rec, pair2)
+	if pair2Rec.Code != http.StatusOK {
+		t.Fatalf("TV2 pair after unpair = %d, want 200", pair2Rec.Code)
+	}
+}
+
+func TestOnDemandLANListenerToggle(t *testing.T) {
+	lan := server.NewLANListener("127.0.0.1:0", nil)
+	defer func() { _ = lan.Close() }()
+
+	srv := server.New(server.Options{
+		ViewerHTML:  []byte("<html>viewer</html>"),
+		ControlHTML: []byte("<html>control</html>"),
+		PairingPIN:  "2468",
+		LAN:         lan,
+	})
+	lan.SetHandler(srv.ViewerHandler())
+
+	// Starts closed by default
+	if lan.IsOpen() {
+		t.Fatal("expected LAN listener closed by default")
+	}
+
+	// Non-loopback cannot toggle /api/lan
+	badReq := httptest.NewRequest(http.MethodPost, "/api/lan", bytes.NewBufferString(`{"enabled":true}`))
+	badReq.RemoteAddr = "192.168.1.50:44000"
+	badRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(badRec, badReq)
+	if badRec.Code != http.StatusForbidden {
+		t.Fatalf("LAN POST /api/lan = %d, want 403", badRec.Code)
+	}
+
+	// Loopback opens LAN port
+	openReq := httptest.NewRequest(http.MethodPost, "/api/lan", bytes.NewBufferString(`{"enabled":true}`))
+	openReq.RemoteAddr = "127.0.0.1:44001"
+	openRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(openRec, openReq)
+	if openRec.Code != http.StatusOK {
+		t.Fatalf("open POST /api/lan = %d, want 200 (body=%s)", openRec.Code, openRec.Body.String())
+	}
+	var st server.StatusResponse
+	if err := json.NewDecoder(openRec.Body).Decode(&st); err != nil {
+		t.Fatalf("decode status: %v", err)
+	}
+	if !st.LANAvailable || !st.LANOpen || !lan.IsOpen() {
+		t.Fatalf("expected lan_available=true and lan_open=true, got %+v", st)
+	}
+
+	// Verify the TCP socket is actually listening and serving the viewer
+	resp, err := http.Get("http://" + lan.Addr() + "/")
+	if err != nil {
+		t.Fatalf("GET opened LAN listener failed: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET opened LAN listener = %d, want 200", resp.StatusCode)
+	}
+
+	// Loopback closes LAN port -> TCP port actually closes
+	closeReq := httptest.NewRequest(http.MethodPost, "/api/lan", bytes.NewBufferString(`{"enabled":false}`))
+	closeReq.RemoteAddr = "127.0.0.1:44002"
+	closeRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(closeRec, closeReq)
+	if closeRec.Code != http.StatusOK {
+		t.Fatalf("close POST /api/lan = %d, want 200", closeRec.Code)
+	}
+	if lan.IsOpen() {
+		t.Fatal("expected LAN listener closed after disable")
+	}
+	if _, err := http.Get("http://" + lan.Addr() + "/"); err == nil {
+		t.Fatal("expected GET to closed LAN listener to fail")
 	}
 }

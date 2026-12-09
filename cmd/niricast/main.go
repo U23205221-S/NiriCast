@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
-	"sync"
 	"syscall"
 	"time"
 
@@ -35,6 +34,7 @@ func main() {
 
 	port := flag.Int("port", 3131, "HTTP port the TV browser connects to")
 	bindFlag := flag.String("bind", "auto", "LAN IP address to bind the TV viewer to (auto detects the single active LAN IP)")
+	openLAN := flag.Bool("open-lan", false, "open the LAN TV port immediately on startup (default: closed until opened in /control)")
 	noPIN := flag.Bool("no-pin", false, "disable the ephemeral 4-digit session PIN for LAN TV viewers")
 	profileFlag := flag.String("profile", "gaming", "initial profile: gaming (lowest latency) or cinema (higher quality + audio)")
 	fpsFlag := flag.Int("fps", 60, "target framerate: 30 (for 30 Hz TVs) or 60")
@@ -103,6 +103,11 @@ func main() {
 		lanURLs = []string{fmt.Sprintf("http://%s:%d", lanIP, *port)}
 	}
 
+	var lanCtrl *server.LANListener
+	if lanIP != "" && lanIP != "127.0.0.1" {
+		lanCtrl = server.NewLANListener(fmt.Sprintf("%s:%d", lanIP, *port), nil)
+	}
+
 	audioCtrl := audio.NewController(nil)
 	defer func() {
 		_ = audioCtrl.DisableTVOnly(context.Background())
@@ -117,10 +122,19 @@ func main() {
 		Profile:     profile,
 		FPS:         *fpsFlag,
 		PairingPIN:  pairingPIN,
+		LAN:         lanCtrl,
 		Audio:       audioCtrl,
 		Niri:        niriCtrl,
 		Worker:      sup,
 	})
+	if lanCtrl != nil {
+		lanCtrl.SetHandler(srv.ViewerHandler())
+		if *openLAN {
+			if err := lanCtrl.Open(); err != nil {
+				log.Fatalf("open LAN viewer server (%s): %v", lanCtrl.Addr(), err)
+			}
+		}
+	}
 
 	go func() {
 		ticker := time.NewTicker(400 * time.Millisecond)
@@ -144,21 +158,15 @@ func main() {
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
-	// Optional LAN listener bound strictly to the single detected LAN IP (viewer + WebRTC only).
-	var lanSrv *http.Server
-	if lanIP != "" && lanIP != "127.0.0.1" {
-		lanSrv = &http.Server{
-			Addr:              fmt.Sprintf("%s:%d", lanIP, *port),
-			Handler:           srv.ViewerHandler(),
-			ReadHeaderTimeout: 5 * time.Second,
-		}
-	}
-
 	controlURL := fmt.Sprintf("http://127.0.0.1:%d/control", *port)
 	fmt.Printf("niricast: encoder=%s profile=%s fps=%d\n", encoder, profile, *fpsFlag)
 	fmt.Printf("Laptop Control Panel (localhost only): %s\n", controlURL)
-	if len(lanURLs) > 0 {
-		fmt.Printf("Open on the TV browser: %s\n", lanURLs[0])
+	if lanCtrl != nil {
+		if lanCtrl.IsOpen() {
+			fmt.Printf("Open on the TV browser: %s\n", lanURLs[0])
+		} else {
+			fmt.Printf("LAN TV port (%s) is CLOSED by default — open it from /control or pass --open-lan.\n", lanURLs[0])
+		}
 	} else {
 		fmt.Println("No active LAN interface detected; listening on localhost only.")
 	}
@@ -178,39 +186,13 @@ func main() {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 		_ = localSrv.Shutdown(shutdownCtx)
-		if lanSrv != nil {
-			_ = lanSrv.Shutdown(shutdownCtx)
+		if lanCtrl != nil {
+			_ = lanCtrl.Close()
 		}
 	}()
 
-	errCh := make(chan error, 2)
-	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		if err := localSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			errCh <- fmt.Errorf("localhost server: %w", err)
-		}
-	}()
-	if lanSrv != nil {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if err := lanSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-				errCh <- fmt.Errorf("LAN viewer server (%s): %w", lanSrv.Addr, err)
-			}
-		}()
-	}
-
-	go func() {
-		wg.Wait()
-		close(errCh)
-	}()
-
-	for err := range errCh {
-		if err != nil {
-			stop()
-			log.Fatalf("%v", err)
-		}
+	if err := localSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		stop()
+		log.Fatalf("localhost server: %v", err)
 	}
 }

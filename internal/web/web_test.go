@@ -68,6 +68,8 @@ func TestControlHTML(t *testing.T) {
 		{"niri targets endpoint", "/api/niri/targets"},
 		{"qr code endpoint", "/api/qr.svg"},
 		{"session PIN display", "pairing-pin"},
+		{"LAN port toggle endpoint", "/api/lan"},
+		{"unpair TV endpoint", "/api/unpair"},
 		{"language toggle EN", "btn-lang-en"},
 		{"language toggle ES", "btn-lang-es"},
 		{"language preference persistence", "niricast_lang"},

@@ -55,6 +55,7 @@ type Options struct {
 	Profile         stream.Profile
 	FPS             int
 	PairingPIN      string
+	LAN             LANController
 	Audio           *audio.Controller
 	Niri            *niri.Controller
 	Worker          *worker.Supervisor
@@ -73,6 +74,9 @@ type StatusResponse struct {
 	ConnectedPeers int      `json:"connected_peers"`
 	CastTarget     string   `json:"cast_target,omitempty"`
 	LANURLs        []string `json:"lan_urls,omitempty"`
+	LANAvailable   bool     `json:"lan_available"`
+	LANOpen        bool     `json:"lan_open"`
+	PairedIP       string   `json:"paired_ip,omitempty"`
 	PairingPIN     string   `json:"pairing_pin,omitempty"`
 	TVAudioOnly    bool     `json:"tv_audio_only"`
 }
@@ -94,6 +98,7 @@ type Server struct {
 	opts            Options
 	pairingPIN      string
 	sessionToken    string
+	pairedIP        string
 	pairFailures    map[string]*failBucket
 	portalReady     bool
 	nodeID          uint32
@@ -152,6 +157,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/niri/extended", s.requireLoopback(s.requireSameOrigin(s.handleNiriExtended)))
 	mux.HandleFunc("/api/portal/reset", s.requireLoopback(s.requireSameOrigin(s.handlePortalReset)))
 	mux.HandleFunc("/api/audio/tv-only", s.requireLoopback(s.requireSameOrigin(s.handleTVAudioOnly)))
+	mux.HandleFunc("/api/lan", s.requireLoopback(s.requireSameOrigin(s.handleLAN)))
+	mux.HandleFunc("/api/unpair", s.requireLoopback(s.requireSameOrigin(s.handleUnpair)))
 	mux.HandleFunc("/api/qr.svg", s.requireLoopback(s.handleQR))
 	return mux
 }
@@ -165,12 +172,27 @@ func (s *Server) ViewerHandler() http.Handler {
 }
 
 func (s *Server) registerViewerRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("/", s.handleIndex)
-	mux.HandleFunc("/api/pair", s.requireSameOrigin(s.handlePair))
-	mux.HandleFunc("/ws", s.requireSameOrigin(s.requirePaired(s.handleWS)))
-	mux.HandleFunc("/api/status", s.requirePaired(s.handleStatus))
-	mux.HandleFunc("/api/profile", s.requireSameOrigin(s.requirePaired(s.handleProfile)))
-	mux.HandleFunc("/api/fps", s.requireSameOrigin(s.requirePaired(s.handleFPS)))
+	mux.HandleFunc("/", s.requireAllowedOriginIP(s.handleIndex))
+	mux.HandleFunc("/api/pair", s.requireAllowedOriginIP(s.requireSameOrigin(s.handlePair)))
+	mux.HandleFunc("/ws", s.requireAllowedOriginIP(s.requireSameOrigin(s.requirePaired(s.handleWS))))
+	mux.HandleFunc("/api/status", s.requireAllowedOriginIP(s.requirePaired(s.handleStatus)))
+	mux.HandleFunc("/api/profile", s.requireAllowedOriginIP(s.requireSameOrigin(s.requirePaired(s.handleProfile))))
+	mux.HandleFunc("/api/fps", s.requireAllowedOriginIP(s.requireSameOrigin(s.requirePaired(s.handleFPS))))
+}
+
+func (s *Server) requireAllowedOriginIP(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !isLoopbackRequest(r) {
+			s.mu.Lock()
+			paired := s.pairedIP
+			s.mu.Unlock()
+			if paired != "" && clientIP(r) != paired {
+				http.Error(w, "forbidden: another TV is already paired", http.StatusForbidden)
+				return
+			}
+		}
+		next(w, r)
+	}
 }
 
 func isLoopbackRequest(r *http.Request) bool {
@@ -226,8 +248,15 @@ func (s *Server) isPairedRequest(r *http.Request) bool {
 	if s.pairingPIN == "" || isLoopbackRequest(r) {
 		return true
 	}
+	s.mu.Lock()
+	tok := s.sessionToken
+	paired := s.pairedIP
+	s.mu.Unlock()
+	if paired != "" && clientIP(r) != paired {
+		return false
+	}
 	if cookie, err := r.Cookie(sessionCookieName); err == nil {
-		if subtle.ConstantTimeCompare([]byte(cookie.Value), []byte(s.sessionToken)) == 1 {
+		if subtle.ConstantTimeCompare([]byte(cookie.Value), []byte(tok)) == 1 {
 			return true
 		}
 	}
@@ -252,6 +281,17 @@ func (s *Server) handlePair(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.pairingPIN == "" {
+		if !isLoopbackRequest(r) {
+			ip := clientIP(r)
+			s.mu.Lock()
+			if s.pairedIP != "" && s.pairedIP != ip {
+				s.mu.Unlock()
+				http.Error(w, "forbidden: another TV is already paired", http.StatusForbidden)
+				return
+			}
+			s.pairedIP = ip
+			s.mu.Unlock()
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
 		return
@@ -267,11 +307,17 @@ func (s *Server) handlePair(w http.ResponseWriter, r *http.Request) {
 	pin := strings.TrimSpace(req.PIN)
 
 	ip := clientIP(r)
+	isLocal := isLoopbackRequest(r)
 	now := time.Now()
 
-	// Perform rate-limit check, constant-time PIN comparison, and counter update atomically
-	// under a single lock acquisition to prevent concurrent TOCTOU brute-force bursts.
+	// Perform origin-IP check, rate-limit check, constant-time PIN comparison, and IP pinning
+	// atomically under a single lock acquisition to prevent concurrent TOCTOU races.
 	s.mu.Lock()
+	if !isLocal && s.pairedIP != "" && s.pairedIP != ip {
+		s.mu.Unlock()
+		http.Error(w, "forbidden: another TV is already paired", http.StatusForbidden)
+		return
+	}
 	if len(s.pairFailures) > 32 {
 		for k, b := range s.pairFailures {
 			if now.After(b.until) {
@@ -306,11 +352,15 @@ func (s *Server) handlePair(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	delete(s.pairFailures, ip)
+	if !isLocal {
+		s.pairedIP = ip
+	}
+	tok := s.sessionToken
 	s.mu.Unlock()
 
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookieName,
-		Value:    s.sessionToken,
+		Value:    tok,
 		Path:     "/",
 		HttpOnly: true,
 		SameSite: http.SameSiteStrictMode,
@@ -349,8 +399,12 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	peerCount := len(s.peers)
 	castTarget := s.castTarget
 	lanURLs := append([]string(nil), s.opts.LANURLs...)
+	pairedIP := s.pairedIP
+	lanCtrl := s.opts.LAN
 	s.mu.Unlock()
 
+	lanAvailable := lanCtrl != nil
+	lanOpen := lanAvailable && lanCtrl.IsOpen()
 	tvAudioOnly := s.opts.Audio != nil && s.opts.Audio.Enabled()
 	cfg := stream.Config{Profile: profile, FPS: fps}
 	resp := StatusResponse{
@@ -363,10 +417,13 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		ConnectedPeers: peerCount,
 		CastTarget:     castTarget,
 		LANURLs:        lanURLs,
+		LANAvailable:   lanAvailable,
+		LANOpen:        lanOpen,
 		TVAudioOnly:    tvAudioOnly,
 	}
 	if isLoopbackRequest(r) {
 		resp.PairingPIN = s.pairingPIN
+		resp.PairedIP = pairedIP
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(resp)
@@ -711,6 +768,77 @@ func (s *Server) handleTVAudioOnly(w http.ResponseWriter, r *http.Request) {
 	s.handleStatus(w, r)
 }
 
+func (s *Server) disconnectAllPeers() {
+	s.mu.Lock()
+	peers := make(map[string]*WSConn, len(s.peers))
+	for pid, conn := range s.peers {
+		peers[pid] = conn
+	}
+	s.peers = make(map[string]*WSConn)
+	s.pendingOffers = make(map[string]bool)
+	wrk := s.opts.Worker
+	s.mu.Unlock()
+
+	for pid, conn := range peers {
+		if wrk != nil {
+			_ = wrk.Send(worker.Command{Type: "stop_peer", PeerID: pid})
+		}
+		_ = conn.Close()
+	}
+}
+
+func (s *Server) resetPairingLocked() {
+	s.pairedIP = ""
+	s.sessionToken = generateSessionToken()
+	s.pairFailures = make(map[string]*failBucket)
+}
+
+func (s *Server) handleLAN(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if s.opts.LAN == nil {
+		http.Error(w, "LAN listener not configured", http.StatusServiceUnavailable)
+		return
+	}
+	var req struct {
+		Enabled bool `json:"enabled"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1024)).Decode(&req); err != nil {
+		http.Error(w, "invalid json", http.StatusBadRequest)
+		return
+	}
+	if req.Enabled {
+		if err := s.opts.LAN.Open(); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+	} else {
+		if err := s.opts.LAN.Close(); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		s.mu.Lock()
+		s.resetPairingLocked()
+		s.mu.Unlock()
+		s.disconnectAllPeers()
+	}
+	s.handleStatus(w, r)
+}
+
+func (s *Server) handleUnpair(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	s.mu.Lock()
+	s.resetPairingLocked()
+	s.mu.Unlock()
+	s.disconnectAllPeers()
+	s.handleStatus(w, r)
+}
+
 func (s *Server) handleQR(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -752,6 +880,19 @@ func (s *Server) handleQR(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
+	if !isLoopbackRequest(r) {
+		ip := clientIP(r)
+		s.mu.Lock()
+		if s.pairedIP != "" && s.pairedIP != ip {
+			s.mu.Unlock()
+			http.Error(w, "forbidden: another TV is already paired", http.StatusForbidden)
+			return
+		}
+		if s.pairedIP == "" {
+			s.pairedIP = ip
+		}
+		s.mu.Unlock()
+	}
 	ws, err := UpgradeWS(w, r)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)

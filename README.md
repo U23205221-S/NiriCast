@@ -72,7 +72,7 @@ niricast --open-control  # start the daemon and open http://127.0.0.1:3131/contr
 | **Laptop Control Panel (`/control`)** | Pick any Niri window or monitor dynamically (`niri msg -j`), toggle Extended TV Display, switch Gaming/Cinema and 30/60 fps live, and scan the pairing QR code. |
 | **Extended TV Display (`Virtual-1`)** | Uses Linux `vkms` to turn your Smart TV into a real second monitor with one-click **Extended TV On/Off** and per-window **To TV / To Laptop** controls. |
 | **TV Audio Only** | Sends system audio exclusively to the TV while muting laptop speakers (supports PipeWire null-sinks and upstream DSP sinks like EasyEffects, restoring your previous audio state on exit). |
-| **Zero-Config LAN Security** | Auto-detects a single primary LAN IPv4 (ignoring Docker bridges and VPN/Tailscale), restricts `/control` and Niri APIs to `127.0.0.1`, and protects the TV viewer with an ephemeral 4-digit PIN (rate-limited, `HttpOnly; SameSite=Strict` cookie). |
+| **Zero-Config LAN Security** | Keeps the LAN port **closed by default** until opened from `/control` (or `--open-lan`), pins the session to the paired Smart TV's IP (blocking other LAN devices with `403`), restricts `/control` and Niri APIs to `127.0.0.1`, and protects pairing with an ephemeral 4-digit PIN (`HttpOnly; SameSite=Strict`). |
 | **Supervised Media Worker** | Runs the Wayland Portal + GStreamer WebRTC pipeline in an isolated child process; a driver or GStreamer fault restarts the worker without crashing the server. |
 
 ---
@@ -94,6 +94,7 @@ Switch profiles or frame rate anytime from `/control`, the Smart TV viewer bar, 
 |------|---------|-------------|
 | `--port` | `3131` | HTTP port for the TV viewer and laptop control panel |
 | `--bind` | `auto` | LAN IPv4 to bind the TV viewer to (`auto` detects the single active LAN IP) |
+| `--open-lan` | `false` | Open the LAN TV port immediately on startup (default stays closed until opened in `/control`) |
 | `--no-pin` | `false` | Disable the ephemeral 4-digit session PIN on trusted home networks |
 | `--profile` | `gaming` | Initial streaming profile (`gaming` or `cinema`) |
 | `--fps` | `60` | Target framerate (`30` for 30 Hz TVs or `60` for 60 Hz TVs) |
