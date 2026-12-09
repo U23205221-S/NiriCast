@@ -1,6 +1,6 @@
 # Maintainer: Renzo Sandoval <191320482+U23205221-S@users.noreply.github.com>
 pkgname=niricast
-pkgver=0.2.0
+pkgver=0.3.0
 pkgrel=1
 pkgdesc="Low-latency Niri (Wayland) screen casting to Smart TV browsers over WebRTC"
 arch=('x86_64' 'aarch64')
@@ -23,7 +23,7 @@ optdepends=(
   'ufw: optional firewall rule for port 3131/tcp'
 )
 source=("$pkgname-$pkgver.tar.gz::https://github.com/U23205221-S/NiriCast/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('814abf8b491a802355950f590a77bf5acd3a01c95890714ea08491f34e6d057c')
+sha256sums=('449d4ce8ba0e56912aadd36a17ceb15a31a258118def31c591fc48c15ebfa9a1')
 
 build() {
   cd "NiriCast-$pkgver"
