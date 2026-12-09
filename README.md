@@ -1,114 +1,119 @@
-# niricast
+<div align="center">
 
-[![CI](https://github.com/U23205221-S/NiriCast/actions/workflows/ci.yml/badge.svg)](https://github.com/U23205221-S/NiriCast/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/U23205221-S/NiriCast)](https://github.com/U23205221-S/NiriCast/releases/latest)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+<h1>NiriCast</h1>
 
-Send your Niri (Wayland) desktop to a Smart TV browser over the local network. Nothing is installed on the TV and developer mode is not needed.
+<p><strong>Low-latency Niri (Wayland) screen casting to any Smart TV browser over WebRTC.</strong></p>
 
-## Installation
+<p>No TV apps. No developer mode. DMA-BUF zero-copy H.264, TV-only audio routing, and an extended virtual monitor over your local network.</p>
 
-### Option 1 — Quick installer (recommended)
-Downloads the latest prebuilt release (`linux/amd64` or `linux/arm64`), verifies its SHA-256 checksum, installs GStreamer/PipeWire system dependencies (Arch, Fedora, Debian/Ubuntu), configures `PATH` for `bash`/`zsh`/`fish` if `~/.local/bin` is missing (pass `--no-modify-path` to skip), adds the desktop entry, and runs `niricast doctor`:
+<p>
+  <a href="https://github.com/U23205221-S/NiriCast/releases/latest"><img src="https://img.shields.io/github/v/release/U23205221-S/NiriCast?style=for-the-badge" alt="Release"></a>
+  <a href="https://github.com/U23205221-S/NiriCast/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/U23205221-S/NiriCast/ci.yml?style=for-the-badge&label=CI" alt="CI"></a>
+  <img src="https://img.shields.io/badge/Linux%20%C2%B7%20Wayland%20%C2%B7%20Niri-1f2937?style=for-the-badge" alt="Linux Wayland Niri">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue?style=for-the-badge" alt="License: MIT"></a>
+</p>
+
+</div>
+
+---
+
+## Get started
+
 ```bash
+# Linux (recommended — downloads latest release, verifies SHA-256, installs deps & .desktop entry)
 curl -fsSL https://raw.githubusercontent.com/U23205221-S/NiriCast/main/install.sh | bash
-```
-From a local clone, pass `--from-source` (add `--with-vkms` for Extended TV Display and `--with-ufw` to allow TCP port `3131`).
 
-### Option 2 — Arch / CachyOS (`PKGBUILD` / `makepkg`)
-Install as a native `pacman` package using [packaging/aur/PKGBUILD](packaging/aur/PKGBUILD) (verified with SHA-256; AUR publication pending Arch reopening new account registrations):
+# Or install with Go 1.23+ (requires GStreamer/PipeWire runtime packages installed)
+go install github.com/U23205221-S/NiriCast/cmd/niricast@latest
+```
+
+> **If `niricast` is not found in your terminal:**
+> - `install.sh` installs to `~/.local/bin` — add `export PATH="$HOME/.local/bin:$PATH"` to your `~/.bashrc` or `~/.zshrc`.
+> - `go install` installs to `$(go env GOPATH)/bin` — add `export PATH="$(go env GOPATH)/bin:$PATH"` to your shell profile.
+
+From a local clone, you can also run `./install.sh --from-source` (add `--with-vkms` for Extended TV Display and `--with-ufw` to open TCP port `3131`). Prebuilt `linux/amd64` and `linux/arm64` archives with `checksums.txt` are available in [GitHub Releases](https://github.com/U23205221-S/NiriCast/releases), and an Arch Linux `PKGBUILD` template is in [packaging/aur/PKGBUILD](packaging/aur/PKGBUILD).
+
+### First run
+
 ```bash
-mkdir -p /tmp/niricast-pkg && cd /tmp/niricast-pkg && curl -fsSLO https://raw.githubusercontent.com/U23205221-S/NiriCast/main/packaging/aur/PKGBUILD && makepkg -si
+niricast doctor          # verify PipeWire, GStreamer, VA-API/NVENC, and portal setup
+niricast --open-control  # start the daemon and open http://127.0.0.1:3131/control
 ```
 
-### Option 3 — `go install` or prebuilt tarball
-- Install the runtime dependencies for your distro first (on Arch / CachyOS: `sudo pacman -S gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-plugin-pipewire gst-plugin-va python-gobject xdg-desktop-portal xdg-desktop-portal-gnome pipewire`), then:
-  ```bash
-  go install github.com/U23205221-S/NiriCast/cmd/niricast@latest
-  ```
-- Or download `niricast_<version>_linux_<arch>.tar.gz` and `checksums.txt` from [GitHub Releases](https://github.com/U23205221-S/NiriCast/releases).
+1. In the system screen-share prompt, select **`niri Dynamic Cast Target`** (saved automatically to `~/.config/niricast/restore_token` for future runs).
+2. Scan the QR code in `http://127.0.0.1:3131/control` for zero-typing pairing, or open the printed `http://<laptop-ip>:3131` URL in your Smart TV browser and enter the 4-digit session PIN.
 
-## Quick start
+---
 
-1. Run `niricast doctor` to verify PipeWire, GStreamer, VA-API/NVENC, and portal availability.
-2. Start the daemon and open the control panel:
-   ```bash
-   niricast --open-control
-   ```
-3. Approve the screen share prompt on the laptop by selecting **`niri Dynamic Cast Target`** (remembered automatically via `~/.config/niricast/restore_token`; use `--reset-portal` or **Re-pick Portal Source** in `/control` to change it later).
-4. Scan the QR code shown in `http://localhost:3131/control` or open the printed `http://<laptop-ip>:3131` address in the TV browser and enter the 4-digit PIN.
+## Features
 
-## Laptop Control Panel (`/control`)
+| Capability | What it does |
+|------------|--------------|
+| **Hardware DMA-BUF Video** | Auto-selects `vah264enc` (Intel/AMD VA-API zero-copy), falling back to `nvh264enc` (NVIDIA) or `x264enc`. Injects SDP `b=AS:` so TV browsers do not throttle bitrate. |
+| **Laptop Control Panel (`/control`)** | Pick any Niri window or monitor dynamically (`niri msg -j`), toggle Extended TV Display, switch Gaming/Cinema and 30/60 fps live, and scan the pairing QR code. |
+| **Extended TV Display (`Virtual-1`)** | Uses Linux `vkms` to turn your Smart TV into a real second monitor with one-click **Extended TV On/Off** and per-window **To TV / To Laptop** controls. |
+| **TV Audio Only** | Sends system audio exclusively to the TV while muting laptop speakers (supports PipeWire null-sinks and upstream DSP sinks like EasyEffects, restoring your previous audio state on exit). |
+| **Zero-Config LAN Security** | Auto-detects a single primary LAN IPv4 (ignoring Docker bridges and VPN/Tailscale), restricts `/control` and Niri APIs to `127.0.0.1`, and protects the TV viewer with an ephemeral 4-digit PIN (rate-limited, `HttpOnly; SameSite=Strict` cookie). |
+| **Supervised Media Worker** | Runs the Wayland Portal + GStreamer WebRTC pipeline in an isolated child process; a driver or GStreamer fault restarts the worker without crashing the server. |
 
-Open `http://localhost:3131/control` on your laptop (or pass `--open-control` on startup) to manage the stream without touching the terminal:
-
-- **Niri Dynamic Cast Source**: Click any open Niri window (`niri msg -j windows`) or monitor (`niri msg -j outputs`), or use the quick buttons (`Focused Monitor`, `Focused Window`, `Pause Stream`) to switch what the TV sees on the fly.
-- **Extended TV Display (`Virtual-1`)**: Enable `vkms` for the current session (`sudo modprobe vkms`) and persist it across reboots (`echo vkms | sudo tee /etc/modules-load.d/vkms.conf`), then use **Extended TV On/Off** and per-window **To TV / To Laptop** buttons in `/control` without touching the terminal.
-- **TV Audio Only**: Toggle audio routing in `/control` to send system audio exclusively to the Smart TV while muting the laptop speakers (supports PipeWire null-sinks and upstream DSP sinks like EasyEffects, restoring your previous audio state automatically on disable or exit).
-- **Smart TV Pairing**: View the scannable SVG QR code (`/api/qr.svg`) and copy the LAN URL (`http://<laptop-ip>:3131`).
-- **Profile & Frame Rate**: Switch between `Gaming` and `Cinema 4K` and toggle `30 fps` vs `60 fps` in real time.
+---
 
 ## Profiles
 
-| Profile | Target | Notes |
-|---------|--------|-------|
-| `gaming` | 60 fps (or 30 fps), lowest latency | H.264 constrained baseline, zero B-frames, `ref-frames=1`, 12 Mbps at 60 fps (8 Mbps at 30 fps), 0 ms jitter buffer |
-| `cinema` | smooth video + system audio | H.264 main profile, `ref-frames=1`, 16 Mbps at 60 fps (10 Mbps at 30 fps), 40-60 ms jitter smoothing, low-latency PipeWire system audio monitor |
+| Profile | Best for | Encoding & buffering |
+|---------|----------|----------------------|
+| `gaming` | Lowest latency (60 fps or 30 fps) | H.264 constrained-baseline, `b-frames=0`, `ref-frames=1`, 12 Mbps @ 60 fps (8 Mbps @ 30 fps), `0 ms` jitter buffer |
+| `cinema` | Movies, series & system audio | H.264 main profile, `ref-frames=1`, 16 Mbps @ 60 fps (10 Mbps @ 30 fps), `40–60 ms` jitter smoothing, 48 kHz stereo Opus audio synced to `GstSystemClock` |
 
-Switch profiles and frame rate from `http://127.0.0.1:3131/control`, from the buttons on the TV page, or via CLI flags. Changes apply immediately to connected TVs.
+Switch profiles or frame rate anytime from `/control`, the Smart TV viewer bar, or CLI flags; active TVs renegotiate automatically.
 
-## Security & LAN binding
+---
 
-- **Single auto-detected LAN IP**: `niricast` detects your active LAN IP automatically and excludes Tailscale/VPN and Docker bridge interfaces.
-- **Localhost-only control panel**: `/control`, `/api/niri/*`, `/api/portal/reset`, and `/api/qr.svg` are only served on `127.0.0.1` and reject non-loopback requests with `403`.
-- **Ephemeral 4-digit session PIN**: generated automatically on each run. Scanning the QR code in `/control` connects without typing; typing the URL manually on the TV prompts for the 4-digit PIN (rate-limited against brute force). Pass `--no-pin` to disable pairing on trusted home networks.
+## CLI flags
 
-## Flags
-
-| Flag | Default | Meaning |
-|------|---------|---------|
-| `--port` | `3131` | HTTP port for the TV browser and control panel |
-| `--bind` | `auto` | LAN IP address to bind the TV viewer to (`auto` detects the single active LAN IP) |
-| `--no-pin` | `false` | Disable the ephemeral 4-digit session PIN for LAN TV viewers |
-| `--profile` | `gaming` | Initial profile (`gaming` or `cinema`) |
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--port` | `3131` | HTTP port for the TV viewer and laptop control panel |
+| `--bind` | `auto` | LAN IPv4 to bind the TV viewer to (`auto` detects the single active LAN IP) |
+| `--no-pin` | `false` | Disable the ephemeral 4-digit session PIN on trusted home networks |
+| `--profile` | `gaming` | Initial streaming profile (`gaming` or `cinema`) |
 | `--fps` | `60` | Target framerate (`30` for 30 Hz TVs or `60` for 60 Hz TVs) |
-| `--encoder` | `auto` | `vah264enc`, `nvh264enc` or `x264enc` |
-| `--bitrate` | `0` | Video bitrate in kbps, `0` uses the profile default |
+| `--encoder` | `auto` | Force `vah264enc`, `nvh264enc`, or `x264enc` |
+| `--bitrate` | `0` | Override video bitrate in kbps (`0` uses the profile/FPS default) |
 | `--open-control` | `false` | Open `http://127.0.0.1:3131/control` in the default browser on startup |
-| `--reset-portal` | `false` | Clear saved ScreenCast portal token and re-open the source picker (choose `niri Dynamic Cast Target` for dynamic window/monitor switching) |
+| `--reset-portal` | `false` | Clear `~/.config/niricast/restore_token` and re-open the portal source picker |
 
-## How it works
+Subcommand: `niricast doctor` runs read-only diagnostics for PipeWire, GStreamer plugins, hardware encoders, portals, and `vkms`.
 
-| Piece | Responsibility |
-|-------|----------------|
-| `internal/worker` | Supervised child process: ScreenCast portal, PipeWire DMA-BUF zero-copy, GStreamer `webrtcbin`. A crash restarts the child, not the server. |
-| `internal/stream` | Encoder detection (VA-API, NVENC, x264), pipeline builder, SDP bandwidth line |
-| `internal/server` | HTTP, WebSocket signaling, `/control` UI, `/api/qr.svg`, `/api/niri/targets`, profile and FPS endpoints |
-| `internal/niri` | `niri msg` wrapper for listing windows/outputs and switching dynamic cast targets |
+---
+
+## Troubleshooting
+
+| Symptom | Fix |
+|---------|-----|
+| **TV cannot reach `http://<ip>:3131`** | Allow TCP port `3131` in your firewall (e.g. `sudo ufw allow 3131/tcp`) and verify both devices are on the same LAN/Wi-Fi. |
+| **Extended TV (`Virtual-1`) unavailable** | Load `vkms`: `sudo modprobe vkms` (persist with `echo vkms \| sudo tee /etc/modules-load.d/vkms.conf`). |
+| **Dynamic window/monitor switching does not change stream** | Run `niricast --reset-portal` (or click **Re-pick Portal Source** in `/control`) and select **`niri Dynamic Cast Target`**. |
+| **High latency or frame drops on TV** | Use 5 GHz Wi-Fi close to the router; for 30 Hz TV panels or 4K streams, switch to `30 fps` in `/control`. |
+| **Missing GStreamer/portal dependencies** | Run `niricast doctor` to see exact missing packages for Arch, Fedora, or Debian/Ubuntu. |
+
+---
+
+## Architecture
+
+| Package | Responsibility |
+|---------|----------------|
+| `cmd/niricast` | CLI entrypoint, `doctor` subcommand, split loopback (`127.0.0.1`) + LAN HTTP listeners |
+| `internal/worker` | Supervised Python/GStreamer child process: ScreenCast portal, PipeWire DMA-BUF capture, `webrtcbin` |
+| `internal/stream` | Encoder auto-detection, GStreamer pipeline builder (`GstSystemClock` sync), SDP `b=AS:` bitrate injection |
+| `internal/audio` | PipeWire/PulseAudio TV Audio Only controller (null-sink + EasyEffects/DSP sink detection and restore) |
+| `internal/niri` | `niri msg` IPC wrapper for listing windows/outputs, dynamic cast switching, and `Virtual-1` management |
+| `internal/netinfo` | Single primary LAN IPv4 detection (kernel route + virtual/Docker/VPN interface filtering) |
+| `internal/server` | HTTP/WebSocket signaling, localhost-only guards, same-origin checks, rate-limited ephemeral PIN auth |
 | `internal/qr` | Pure-Go ISO/IEC 18004 SVG QR code generator |
-| `internal/audio` | PipeWire/PulseAudio TV Audio Only routing controller (virtual null-sink and EasyEffects/DSP sink support) |
-| `internal/netinfo` | Automatic single primary LAN IPv4 detection (excludes Docker bridges and VPN/Tailscale interfaces) |
-| `internal/doctor` | Runtime dependency and environment diagnostics (`niricast doctor`) |
-| `internal/web` | Single-file Smart TV viewer (`viewer.html`) and Laptop Control Panel (`control.html`) embedded in the binary |
-
-The encoder is chosen in this order: `vah264enc` (VA-API, accepts DMA-BUF frames from PipeWire), `nvh264enc`, `x264enc`.
-
-## Switching what is shared
-
-Use the Laptop Control Panel at `http://localhost:3131/control`, or run `niri msg action` directly:
-
-```
-niri msg action set-dynamic-cast-window
-niri msg action set-dynamic-cast-monitor
-niri msg action clear-dynamic-cast-target
-```
-
-## Known limits
-
-- A 60 Hz TV panel caps the useful frame rate at 60 fps.
-- 4K at 60 fps may exceed what a TV browser can decode in real time. Use `gaming` for latency and `cinema` for quality.
-- Wi-Fi quality decides latency. A 5 GHz network close to the router is strongly recommended.
+| `internal/doctor` | Read-only environment and dependency diagnostics |
+| `internal/web` | Embedded single-file Smart TV viewer (`viewer.html`) and Laptop Control Panel (`control.html`) |
 
 ## License
 
-MIT, see [LICENSE](LICENSE).
+MIT — see [LICENSE](LICENSE).
