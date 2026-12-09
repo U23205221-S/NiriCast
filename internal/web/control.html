@@ -4,18 +4,28 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>NiriCast Control Panel</title>
-  <!-- Draft without design direction: ENERGY 1 / RHYTHM 1 / MOTION 1 -->
+  <!-- Design direction: gentle-ai / Gentleman Cute rose-obsidian palette -->
   <style>
     :root {
-      --bg: #0B0D10;
-      --surface: #14181F;
-      --surface-alt: #1B2029;
-      --fg: #F4F5F7;
-      --muted: #B0B7C3;
-      --border: #64748B;
-      --accent: #F0B429;
-      --ok: #51CF66;
-      --danger: #FF8787;
+      color-scheme: dark;
+      --bg: #120D11;
+      --surface: #1A1218;
+      --surface-alt: #241822;
+      --surface-hover: #342230;
+      --selection: #563040;
+      --fg: #F6EFF3;
+      --muted: #A78E9B;
+      --border-subtle: #342230;
+      --border: #8A6F7E;
+      --accent: #F095C8;
+      --accent-shimmer: #FFB1DD;
+      --secondary: #D7A0B8;
+      --gold: #E0C27A;
+      --ok: #B4E7C7;
+      --danger: #FF718F;
+      --radius-sm: 8px;
+      --radius-md: 12px;
+      --radius-lg: 16px;
     }
 
     * {
@@ -26,20 +36,20 @@
 
     body {
       min-height: 100dvh;
-      background: var(--bg);
+      background: radial-gradient(900px 420px at 14% -8%, rgba(240, 149, 200, 0.08), transparent 65%), var(--bg);
       color: var(--fg);
-      font-family: system-ui, -apple-system, sans-serif;
-      font-size: clamp(0.95rem, 0.9rem + 0.25vw, 1.05rem);
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      font-size: clamp(0.95rem, 0.9rem + 0.2vw, 1.02rem);
       line-height: 1.5;
       padding: clamp(16px, 3vw, 32px);
     }
 
     .shell {
-      max-width: 1200px;
+      max-width: 1240px;
       margin: 0 auto;
       display: flex;
       flex-direction: column;
-      gap: clamp(16px, 2.5vw, 24px);
+      gap: clamp(18px, 2.4vw, 26px);
     }
 
     header {
@@ -47,15 +57,25 @@
       flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
-      gap: 12px;
-      padding-bottom: 16px;
-      border-bottom: 1px solid var(--border);
+      gap: 14px;
+      padding: 18px 22px;
+      background: var(--surface);
+      border: 1px solid var(--border-subtle);
+      border-top: 2px solid var(--accent);
+      border-radius: var(--radius-lg);
+    }
+
+    .brand {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
     }
 
     .brand h1 {
-      font-size: clamp(1.25rem, 1.1rem + 0.6vw, 1.6rem);
+      font-size: clamp(1.3rem, 1.15rem + 0.6vw, 1.65rem);
       font-weight: 700;
-      letter-spacing: -0.01em;
+      letter-spacing: -0.02em;
+      color: var(--fg);
     }
 
     .brand p {
@@ -73,12 +93,14 @@
     .badge {
       display: inline-flex;
       align-items: center;
+      gap: 6px;
       min-height: 36px;
       padding: 6px 12px;
-      background: var(--surface);
+      background: var(--surface-alt);
       border: 1px solid var(--border);
-      border-radius: 6px;
-      font-size: 0.875rem;
+      border-radius: var(--radius-sm);
+      font-family: ui-monospace, "JetBrains Mono", SFMono-Regular, Menlo, monospace;
+      font-size: 0.82rem;
       color: var(--fg);
       font-variant-numeric: tabular-nums;
     }
@@ -86,6 +108,7 @@
     .badge[data-ready="true"] {
       border-color: var(--ok);
       color: var(--ok);
+      background: rgba(180, 231, 199, 0.08);
     }
 
     .grid {
@@ -107,8 +130,8 @@
 
     @media (min-width: 1024px) {
       .grid {
-        grid-template-columns: 320px 1fr 300px;
-        gap: 24px;
+        grid-template-columns: 330px 1fr 310px;
+        gap: 22px;
       }
       .panel-sources {
         grid-column: auto;
@@ -117,30 +140,34 @@
 
     .panel {
       background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: clamp(16px, 2vw, 22px);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-lg);
+      padding: clamp(18px, 2vw, 24px);
       display: flex;
       flex-direction: column;
-      gap: 16px;
+      gap: 18px;
       min-width: 0;
     }
 
     .panel-header {
       display: flex;
-      align-items: center;
+      align-items: flex-start;
       justify-content: space-between;
-      gap: 8px;
+      gap: 12px;
+      flex-wrap: wrap;
     }
 
     .panel-title {
       font-size: 1.05rem;
-      font-weight: 600;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      color: var(--fg);
     }
 
     .panel-subtitle {
       color: var(--muted);
       font-size: 0.875rem;
+      margin-top: 2px;
     }
 
     .field-group {
@@ -150,9 +177,12 @@
     }
 
     .field-label {
-      font-size: 0.875rem;
+      font-family: ui-monospace, "JetBrains Mono", SFMono-Regular, Menlo, monospace;
+      font-size: 0.76rem;
       font-weight: 600;
-      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--secondary);
     }
 
     .btn-row {
@@ -165,12 +195,12 @@
       min-height: 44px;
       min-width: 44px;
       padding: 10px 14px;
-      border-radius: 6px;
+      border-radius: var(--radius-sm);
       border: 1px solid var(--border);
       background: var(--surface-alt);
       color: var(--fg);
       font-family: inherit;
-      font-size: 0.925rem;
+      font-size: 0.92rem;
       font-weight: 600;
       cursor: pointer;
       text-align: left;
@@ -179,31 +209,47 @@
       align-items: center;
       justify-content: space-between;
       gap: 8px;
+      transition: background-color 140ms ease-out, border-color 140ms ease-out, box-shadow 140ms ease-out;
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+      button, .link-btn {
+        transition: background-color 140ms ease-out, border-color 140ms ease-out, box-shadow 140ms ease-out, scale 120ms ease-out;
+      }
+      button:active, .link-btn:active {
+        scale: 0.98;
+      }
     }
 
     button:hover, .link-btn:hover, select:hover {
-      border-color: var(--fg);
+      background: var(--surface-hover);
+      border-color: var(--accent-shimmer);
     }
 
     button:active, .link-btn:active {
-      background: var(--bg);
+      background: var(--selection);
     }
 
     button[aria-pressed="true"], button[data-active="true"] {
+      background: var(--selection);
       border-color: var(--accent);
       border-width: 2px;
-      color: var(--accent);
+      color: var(--accent-shimmer);
     }
 
     button:focus-visible, .link-btn:focus-visible, select:focus-visible {
-      outline: 2px solid var(--accent);
+      outline: 2px solid var(--accent-shimmer);
       outline-offset: 2px;
     }
 
     .btn-meta {
-      font-size: 0.8rem;
+      font-size: 0.78rem;
       font-weight: 400;
       color: var(--muted);
+    }
+
+    button[aria-pressed="true"] .btn-meta, button[data-active="true"] .btn-meta {
+      color: var(--fg);
     }
 
     .win-row {
@@ -259,17 +305,19 @@
     }
 
     .target-tag {
-      font-size: 0.78rem;
+      font-family: ui-monospace, "JetBrains Mono", SFMono-Regular, Menlo, monospace;
+      font-size: 0.76rem;
       color: var(--muted);
       white-space: nowrap;
     }
 
     .qr-box {
       background: #ffffff;
-      border-radius: 8px;
+      border-radius: var(--radius-md);
+      border: 2px solid var(--accent);
       padding: 12px;
       width: 100%;
-      max-width: 220px;
+      max-width: 224px;
       aspect-ratio: 1 / 1;
       margin: 0 auto;
       display: flex;
@@ -288,38 +336,63 @@
       padding: 10px 12px;
       background: var(--bg);
       border: 1px solid var(--border);
-      border-radius: 6px;
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      font-size: 0.875rem;
+      border-radius: var(--radius-sm);
+      font-family: ui-monospace, "JetBrains Mono", SFMono-Regular, Menlo, monospace;
+      font-size: 0.86rem;
       color: var(--fg);
       word-break: break-all;
     }
 
     .pin-code {
-      font-size: 1.6rem;
+      font-size: 1.7rem;
       font-weight: 700;
-      letter-spacing: 0.3em;
+      letter-spacing: 0.34em;
       text-align: center;
-      color: var(--accent);
+      color: var(--gold);
       border-color: var(--accent);
+      box-shadow: 0 0 24px rgba(240, 149, 200, 0.14);
     }
 
     .state-banner {
       padding: 12px 14px;
-      border-radius: 6px;
+      border-radius: var(--radius-sm);
       border: 1px solid var(--border);
       background: var(--bg);
-      font-size: 0.9rem;
+      font-size: 0.88rem;
       color: var(--muted);
+    }
+
+    .state-banner[data-state="ready"] {
+      font-family: ui-monospace, "JetBrains Mono", SFMono-Regular, Menlo, monospace;
+      font-size: 0.82rem;
+      color: var(--gold);
+      border-color: var(--border-subtle);
     }
 
     .state-banner[data-state="error"] {
       border-color: var(--danger);
       color: var(--danger);
+      background: rgba(255, 113, 143, 0.08);
     }
 
     .state-banner[hidden] {
       display: none;
+    }
+
+    @media (forced-colors: active) {
+      :root {
+        --bg: Canvas;
+        --surface: Canvas;
+        --surface-alt: ButtonFace;
+        --fg: CanvasText;
+        --muted: CanvasText;
+        --border: ButtonText;
+        --accent: Highlight;
+        --accent-shimmer: Highlight;
+      }
+      .pin-code {
+        box-shadow: none;
+      }
     }
   </style>
 </head>

@@ -3,39 +3,49 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>niricast</title>
-<!-- Draft without design direction: ENERGY 1 / RHYTHM 1 / MOTION 1. Two colors: black and white, one accent for the active control. -->
+<title>NiriCast TV</title>
+<!-- Design direction: gentle-ai / Gentleman Cute rose-obsidian palette for Smart TV browsers -->
 <style>
   :root {
-    --bg: #000000;
-    --fg: #f2f2f2;
-    --muted: #b8b8b8;
-    --panel: #161616;
-    --accent: #ffb000;
-    --danger: #ff6b5e;
+    color-scheme: dark;
+    --bg: #120D11;
+    --fg: #F6EFF3;
+    --muted: #A78E9B;
+    --panel: #1A1218;
+    --surface-alt: #241822;
+    --selection: #563040;
+    --border: #8A6F7E;
+    --accent: #F095C8;
+    --accent-shimmer: #FFB1DD;
+    --gold: #E0C27A;
+    --danger: #FF718F;
   }
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font-family: system-ui, "Segoe UI", Roboto, Arial, sans-serif; overflow: hidden; }
-  video { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contain; background: var(--bg); }
-  #status, #pin-gate { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 32px; text-align: center; background: var(--bg); z-index: 2; }
+  video { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000000; }
+  #status, #pin-gate { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 32px; text-align: center; background: radial-gradient(700px 380px at 50% 25%, rgba(240, 149, 200, 0.1), transparent 65%), var(--bg); z-index: 2; }
   #status[hidden], #pin-gate[hidden] { display: none; }
-  #status h1, #pin-gate h1 { margin: 0; font-size: 40px; font-weight: 600; }
-  #status p, #pin-gate p { margin: 0; max-width: 40ch; font-size: 22px; line-height: 1.4; color: var(--muted); }
+  #status h1, #pin-gate h1 { margin: 0; font-size: 40px; font-weight: 700; letter-spacing: -0.02em; color: var(--fg); }
+  #status p, #pin-gate p { margin: 0; max-width: 42ch; font-size: 22px; line-height: 1.4; color: var(--muted); }
   [data-state="error"] h1 { color: var(--danger); }
   [data-state="waiting"] p { color: var(--fg); }
-  #pin-form { display: flex; flex-direction: column; align-items: stretch; gap: 12px; width: min(360px, 100%); margin-top: 8px; text-align: left; }
-  #pin-form label { font-size: 20px; font-weight: 600; color: var(--fg); }
-  #pin-input { font: inherit; font-size: max(1.75rem, 1em); letter-spacing: 0.35em; text-align: center; min-height: 60px; padding: 12px 16px; color: var(--fg); background: var(--panel); border: 2px solid var(--muted); border-radius: 6px; }
+  #pin-form { display: flex; flex-direction: column; align-items: stretch; gap: 14px; width: min(380px, 100%); margin-top: 8px; padding: 24px; background: var(--panel); border: 1px solid var(--border); border-top: 2px solid var(--accent); border-radius: 14px; text-align: left; }
+  #pin-form label { font-size: 18px; font-weight: 600; color: var(--fg); }
+  #pin-input { font: inherit; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: max(1.85rem, 1em); font-weight: 700; letter-spacing: 0.35em; text-align: center; min-height: 62px; padding: 12px 16px; color: var(--gold); background: var(--surface-alt); border: 2px solid var(--border); border-radius: 8px; }
   #pin-input[aria-invalid="true"] { border-color: var(--danger); }
-  #pin-input:focus-visible { outline: 4px solid var(--accent); outline-offset: 3px; }
-  #pin-help { font-size: 18px; color: var(--muted); }
+  #pin-input:focus-visible { outline: 4px solid var(--accent-shimmer); outline-offset: 3px; }
+  #pin-help { font-size: 16px; color: var(--muted); }
   #pin-error { min-height: 1.4em; font-size: 18px; color: var(--danger); }
-  #bar { position: fixed; left: 0; right: 0; bottom: 0; display: flex; flex-wrap: wrap; gap: 14px; justify-content: center; padding: 18px; background: var(--panel); transition: opacity 0.2s; z-index: 1; }
+  #bar { position: fixed; left: 0; right: 0; bottom: 0; display: flex; flex-wrap: wrap; gap: 14px; justify-content: center; padding: 18px; background: rgba(26, 18, 24, 0.94); border-top: 1px solid var(--border); transition: opacity 0.2s; z-index: 1; }
   #bar.idle { opacity: 0; pointer-events: none; }
-  button { min-width: 148px; min-height: 54px; padding: 0 20px; font: inherit; font-size: 20px; color: var(--fg); background: var(--bg); border: 2px solid var(--muted); border-radius: 6px; cursor: pointer; }
-  button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
-  button:focus-visible { outline: 4px solid var(--accent); outline-offset: 3px; }
-  #meta { position: fixed; top: 12px; right: 16px; font-size: 16px; color: var(--muted); font-variant-numeric: tabular-nums; z-index: 1; }
+  button { min-width: 148px; min-height: 54px; padding: 0 20px; font: inherit; font-size: 20px; font-weight: 600; color: var(--fg); background: var(--surface-alt); border: 2px solid var(--border); border-radius: 8px; cursor: pointer; transition: background-color 140ms ease-out, border-color 140ms ease-out; }
+  button:hover { border-color: var(--accent-shimmer); background: var(--selection); }
+  button[aria-pressed="true"] { background: var(--selection); border-color: var(--accent); color: var(--accent-shimmer); }
+  button:focus-visible { outline: 4px solid var(--accent-shimmer); outline-offset: 3px; }
+  #meta { position: fixed; top: 14px; right: 16px; padding: 6px 12px; border-radius: 8px; background: rgba(18, 13, 17, 0.78); border: 1px solid rgba(138, 111, 126, 0.55); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 15px; color: var(--fg); font-variant-numeric: tabular-nums; z-index: 1; }
+  @media (forced-colors: active) {
+    :root { --bg: Canvas; --panel: Canvas; --surface-alt: ButtonFace; --fg: CanvasText; --muted: CanvasText; --border: ButtonText; --accent: Highlight; --accent-shimmer: Highlight; --gold: CanvasText; }
+  }
 </style>
 </head>
 <body>
