@@ -18,7 +18,7 @@ builds:
       - amd64
       - arm64
     ldflags:
-      - -s -w
+      - -s -w -X main.version={{ .Version }}
 
 archives:
   - id: niricast
@@ -51,27 +51,31 @@ nfpms:
         dst: /usr/share/licenses/niricast/LICENSE
     overrides:
       deb:
-        recommends:
+        depends:
           - gstreamer1.0-tools
           - gstreamer1.0-plugins-base
           - gstreamer1.0-plugins-good
           - gstreamer1.0-plugins-bad
           - gstreamer1.0-pipewire
-          - gstreamer1.0-vaapi
           - python3-gi
           - xdg-desktop-portal
+          - xdg-desktop-portal-gnome
           - pipewire
-      rpm:
         recommends:
+          - gstreamer1.0-vaapi
+      rpm:
+        depends:
           - gstreamer1
           - gstreamer1-plugins-base
           - gstreamer1-plugins-good
           - gstreamer1-plugins-bad-free
           - gstreamer1-plugin-pipewire
-          - gstreamer1-vaapi
           - python3-gobject
           - xdg-desktop-portal
+          - xdg-desktop-portal-gnome
           - pipewire
+        recommends:
+          - gstreamer1-vaapi
 
 changelog:
   sort: asc
