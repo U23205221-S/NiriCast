@@ -13,6 +13,19 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue?style=for-the-badge" alt="License: MIT"></a>
 </p>
 
+<br/>
+
+<sub><strong>WORKS WITH</strong></sub><br/>
+<strong>GPUs:</strong> Intel VA-API · AMD VA-API · NVIDIA NVENC · Software x264<br/>
+<strong>Smart TVs:</strong> Samsung Tizen · LG webOS · Android TV · Any modern browser<br/>
+<strong>Audio:</strong> PipeWire · EasyEffects · PulseAudio &nbsp;|&nbsp; <strong>Distros:</strong> Arch / CachyOS · Fedora · Debian / Ubuntu
+
+<!--
+  HERO DEMO SLOT — drop a real screenshot or GIF of /control + Smart TV streaming here:
+  <br/><br/>
+  <img width="100%" src="docs/assets/demo.gif" alt="NiriCast casting a Niri desktop to a Smart TV browser" />
+-->
+
 </div>
 
 ---
@@ -20,18 +33,24 @@
 ## Get started
 
 ```bash
-# Linux (recommended — downloads latest release, verifies SHA-256, installs deps & .desktop entry)
+# Quick installer (recommended — downloads latest release, verifies SHA-256, installs deps & PATH)
 curl -fsSL https://raw.githubusercontent.com/U23205221-S/NiriCast/main/install.sh | bash
 
-# Or install with Go 1.23+ (requires GStreamer/PipeWire runtime packages installed)
+# Debian / Ubuntu (.deb from GitHub Releases)
+sudo apt install ./niricast_*_linux_amd64.deb
+
+# Fedora / RHEL (.rpm from GitHub Releases)
+sudo dnf install ./niricast_*_linux_amd64.rpm
+
+# Go 1.23+ (requires GStreamer/PipeWire runtime packages installed)
 go install github.com/U23205221-S/NiriCast/cmd/niricast@latest
 ```
 
-> **If `niricast` is not found in your terminal:**
-> - `install.sh` installs to `~/.local/bin` — add `export PATH="$HOME/.local/bin:$PATH"` to your `~/.bashrc` or `~/.zshrc`.
-> - `go install` installs to `$(go env GOPATH)/bin` — add `export PATH="$(go env GOPATH)/bin:$PATH"` to your shell profile.
+> **Arch / CachyOS note:** AUR account registration is currently paused upstream; you can install via `install.sh` above or build a local Arch package directly with `makepkg -si` using [packaging/aur/PKGBUILD](packaging/aur/PKGBUILD).
+>
+> **If `niricast` is not found in your terminal:** `install.sh` adds `~/.local/bin` to your shell config automatically (open a new terminal to pick it up). For `go install`, add `export PATH="$(go env GOPATH)/bin:$PATH"` to your `~/.bashrc` or `~/.zshrc`.
 
-From a local clone, you can also run `./install.sh --from-source` (add `--with-vkms` for Extended TV Display and `--with-ufw` to open TCP port `3131`). Prebuilt `linux/amd64` and `linux/arm64` archives with `checksums.txt` are available in [GitHub Releases](https://github.com/U23205221-S/NiriCast/releases), and an Arch Linux `PKGBUILD` template is in [packaging/aur/PKGBUILD](packaging/aur/PKGBUILD).
+From a local clone, run `./install.sh --from-source` (add `--with-vkms` for Extended TV Display and `--with-ufw` to open TCP port `3131`). All `.tar.gz`, `.deb`, `.rpm` builds (`linux/amd64` and `linux/arm64`) and `checksums.txt` are published in [GitHub Releases](https://github.com/U23205221-S/NiriCast/releases).
 
 ### First run
 
@@ -99,7 +118,25 @@ Subcommand: `niricast doctor` runs read-only diagnostics for PipeWire, GStreamer
 
 ---
 
+---
+
+## Measured — Why the pipeline is built this way
+
+Real measurements captured on a live Niri + PipeWire + Intel VA-API session streaming to a Samsung Smart TV over 5 GHz Wi-Fi:
+
+| Area | Before | After |
+|------|--------|-------|
+| **Audio clock sync (TV Audio Only)** | `pipewiresrc` exported Niri's `1024/48000` video clock (`~1.28x` at 60 fps) → `8` `+100 ms` PTS jumps and `9` Opus `DISCONT`s in 2.5 s (choppy audio + chirps) | `provide-clock=false` on both `pipewiresrc` and `pulsesrc` (`GstSystemClock`) → **`248/248` RTP audio packets at exact `20.0 ms`, `0` mid-stream `DISCONT`s** |
+| **DMA-BUF capture** | Rigid framerate caps & compressed CCS modifiers caused PipeWire negotiation/GL upload failures | Explicit non-compressed `XR24` DMA-BUF modifiers + pre-queue `glupload → glcolorconvert → gldownload` → zero-copy VA-API encoding without pool exhaustion |
+| **Cinema & Gaming tuning** | 25 Mbps CBR + `ref-frames=3` + 200 ms default `pulsesrc` mic capture | `ref-frames=1`, bounded `cpb-size`, decoupled RTP queues, `16 Mbps` Cinema / `12 Mbps` Gaming (60 fps) and `10 Mbps` / `8 Mbps` (30 fps) |
+
+---
+
 ## Architecture
+
+<p align="center">
+  <img width="100%" src="docs/assets/architecture.svg" alt="NiriCast architecture: Niri compositor and PipeWire audio feed a supervised GStreamer WebRTC worker synced to GstSystemClock, while the Go server isolates localhost control from PIN-protected LAN Smart TV browsers." />
+</p>
 
 | Package | Responsibility |
 |---------|----------------|
