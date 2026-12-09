@@ -20,13 +20,14 @@ type LANController interface {
 // LANListener binds and closes a TCP listener on demand so the LAN port stays closed
 // until the user explicitly opens it for Smart TV pairing.
 type LANListener struct {
-	mu        sync.Mutex
-	addr      string
-	boundAddr string
-	handler   http.Handler
-	srv       *http.Server
-	ln        net.Listener
-	open      bool
+	lifecycleMu sync.Mutex
+	mu          sync.Mutex
+	addr        string
+	boundAddr   string
+	handler     http.Handler
+	srv         *http.Server
+	ln          net.Listener
+	open        bool
 }
 
 // NewLANListener creates a closed LANListener targeting addr (e.g. "192.168.1.50:3131").
@@ -46,6 +47,9 @@ func (l *LANListener) SetHandler(h http.Handler) {
 
 // Open binds the TCP port and starts serving viewer requests. Calling Open when already open is a no-op.
 func (l *LANListener) Open() error {
+	l.lifecycleMu.Lock()
+	defer l.lifecycleMu.Unlock()
+
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.open {
@@ -74,6 +78,9 @@ func (l *LANListener) Open() error {
 
 // Close stops serving and closes the TCP socket immediately. Calling Close when already closed is a no-op.
 func (l *LANListener) Close() error {
+	l.lifecycleMu.Lock()
+	defer l.lifecycleMu.Unlock()
+
 	l.mu.Lock()
 	if !l.open {
 		l.mu.Unlock()

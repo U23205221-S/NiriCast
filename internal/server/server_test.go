@@ -571,13 +571,23 @@ func TestOriginIPPinningAndUnpair(t *testing.T) {
 		t.Fatalf("LAN POST /api/unpair = %d, want 403", lanUnpairRec.Code)
 	}
 
-	// Loopback unpair clears paired_ip and rotates session token (invalidating TV1's old cookie)
+	// Loopback unpair clears paired_ip, rotates session token AND rotates pairing PIN
 	unpairReq := httptest.NewRequest(http.MethodPost, "/api/unpair", nil)
 	unpairReq.RemoteAddr = "127.0.0.1:43003"
 	unpairRec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(unpairRec, unpairReq)
 	if unpairRec.Code != http.StatusOK {
 		t.Fatalf("loopback POST /api/unpair = %d, want 200", unpairRec.Code)
+	}
+	var unpairSt server.StatusResponse
+	if err := json.NewDecoder(unpairRec.Body).Decode(&unpairSt); err != nil {
+		t.Fatalf("decode unpair status: %v", err)
+	}
+	if unpairSt.PairedIP != "" {
+		t.Fatalf("paired_ip after unpair = %q, want empty", unpairSt.PairedIP)
+	}
+	if len(unpairSt.PairingPIN) != 4 || unpairSt.PairingPIN == "7391" {
+		t.Fatalf("expected rotated 4-digit pairing_pin != 7391 after unpair, got %q", unpairSt.PairingPIN)
 	}
 
 	staleReq := httptest.NewRequest(http.MethodGet, "/api/status", nil)
@@ -589,13 +599,67 @@ func TestOriginIPPinningAndUnpair(t *testing.T) {
 		t.Fatalf("stale TV1 cookie after unpair = %d, want 401", staleRec.Code)
 	}
 
-	// TV 2 can now pair
-	pair2 := httptest.NewRequest(http.MethodPost, "/api/pair", bytes.NewBufferString(`{"pin":"7391"}`))
-	pair2.RemoteAddr = "192.168.1.99:43005"
+	// Old PIN must fail for TV 2, while rotated PIN succeeds
+	oldPINReq := httptest.NewRequest(http.MethodPost, "/api/pair", bytes.NewBufferString(`{"pin":"7391"}`))
+	oldPINReq.RemoteAddr = "192.168.1.99:43005"
+	oldPINRec := httptest.NewRecorder()
+	srv.ViewerHandler().ServeHTTP(oldPINRec, oldPINReq)
+	if oldPINRec.Code != http.StatusUnauthorized {
+		t.Fatalf("TV2 pair with old PIN after unpair = %d, want 401", oldPINRec.Code)
+	}
+
+	pair2 := httptest.NewRequest(http.MethodPost, "/api/pair", bytes.NewBufferString(`{"pin":"`+unpairSt.PairingPIN+`"}`))
+	pair2.RemoteAddr = "192.168.1.99:43006"
 	pair2Rec := httptest.NewRecorder()
 	srv.ViewerHandler().ServeHTTP(pair2Rec, pair2)
 	if pair2Rec.Code != http.StatusOK {
-		t.Fatalf("TV2 pair after unpair = %d, want 200", pair2Rec.Code)
+		t.Fatalf("TV2 pair with rotated PIN = %d, want 200", pair2Rec.Code)
+	}
+}
+
+func TestSecurityHeadersAndBodyLimits(t *testing.T) {
+	srv := server.New(server.Options{
+		ViewerHTML:  []byte("<html>viewer</html>"),
+		ControlHTML: []byte("<html>control</html>"),
+		PairingPIN:  "1234",
+	})
+
+	for _, tc := range []struct {
+		name    string
+		handler http.Handler
+		path    string
+	}{
+		{"loopback control", srv.Handler(), "/control"},
+		{"LAN viewer", srv.ViewerHandler(), "/"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, tc.path, nil)
+			req.RemoteAddr = "127.0.0.1:45000"
+			rec := httptest.NewRecorder()
+			tc.handler.ServeHTTP(rec, req)
+			if got := rec.Header().Get("X-Frame-Options"); got != "DENY" {
+				t.Errorf("X-Frame-Options = %q, want DENY", got)
+			}
+			if got := rec.Header().Get("X-Content-Type-Options"); got != "nosniff" {
+				t.Errorf("X-Content-Type-Options = %q, want nosniff", got)
+			}
+			if got := rec.Header().Get("Referrer-Policy"); got != "no-referrer" {
+				t.Errorf("Referrer-Policy = %q, want no-referrer", got)
+			}
+			if got := rec.Header().Get("Content-Security-Policy"); !strings.Contains(got, "frame-ancestors 'none'") {
+				t.Errorf("Content-Security-Policy = %q, missing frame-ancestors 'none'", got)
+			}
+		})
+	}
+
+	// Oversized JSON body (> 1 KiB) on /api/profile must be rejected
+	oversized := `{"profile":"` + strings.Repeat("a", 2048) + `"}`
+	req := httptest.NewRequest(http.MethodPost, "/api/profile", bytes.NewBufferString(oversized))
+	req.RemoteAddr = "127.0.0.1:45001"
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("oversized /api/profile = %d, want 400", rec.Code)
 	}
 }
 

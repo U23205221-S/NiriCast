@@ -1,6 +1,6 @@
 # Maintainer: Renzo Sandoval <191320482+U23205221-S@users.noreply.github.com>
 pkgname=niricast
-pkgver=0.1.1
+pkgver=0.2.0
 pkgrel=1
 pkgdesc="Low-latency Niri (Wayland) screen casting to Smart TV browsers over WebRTC"
 arch=('x86_64' 'aarch64')

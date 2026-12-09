@@ -1074,6 +1074,7 @@
 
       let currentCastTarget = "monitor";
       let selectedLanUrl = "";
+      let lastPairingPIN = "";
       let primaryOutputName = "eDP-1";
       let virtualOutputName = "Virtual-1";
 
@@ -1150,8 +1151,13 @@
         if (st.pairing_pin) {
           pairingPinGroup.hidden = false;
           pairingPinEl.textContent = st.pairing_pin;
+          if (lastPairingPIN && lastPairingPIN !== st.pairing_pin && selectedLanUrl) {
+            updateQR(selectedLanUrl);
+          }
+          lastPairingPIN = st.pairing_pin;
         } else {
           pairingPinGroup.hidden = true;
+          lastPairingPIN = "";
         }
 
         const urls = Array.isArray(st.lan_urls) && st.lan_urls.length > 0
@@ -1175,7 +1181,7 @@
       function updateQR(url) {
         selectedLanUrl = url;
         tvUrlDisplay.textContent = url;
-        qrImg.src = "/api/qr.svg?url=" + encodeURIComponent(url);
+        qrImg.src = "/api/qr.svg?url=" + encodeURIComponent(url) + "&_=" + Date.now();
       }
 
       selectLanUrl.addEventListener("change", function () {

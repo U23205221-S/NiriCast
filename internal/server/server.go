@@ -160,7 +160,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/lan", s.requireLoopback(s.requireSameOrigin(s.handleLAN)))
 	mux.HandleFunc("/api/unpair", s.requireLoopback(s.requireSameOrigin(s.handleUnpair)))
 	mux.HandleFunc("/api/qr.svg", s.requireLoopback(s.handleQR))
-	return mux
+	return withSecurityHeaders(mux)
 }
 
 // ViewerHandler returns the restricted HTTP handler for the LAN listener (Smart TV viewer only).
@@ -168,7 +168,18 @@ func (s *Server) Handler() http.Handler {
 func (s *Server) ViewerHandler() http.Handler {
 	mux := http.NewServeMux()
 	s.registerViewerRoutes(mux)
-	return mux
+	return withSecurityHeaders(mux)
+}
+
+func withSecurityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Content-Security-Policy", "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (s *Server) registerViewerRoutes(mux *http.ServeMux) {
@@ -245,13 +256,17 @@ func (s *Server) requireLoopback(next http.HandlerFunc) http.HandlerFunc {
 }
 
 func (s *Server) isPairedRequest(r *http.Request) bool {
-	if s.pairingPIN == "" || isLoopbackRequest(r) {
+	if isLoopbackRequest(r) {
 		return true
 	}
 	s.mu.Lock()
+	pin := s.pairingPIN
 	tok := s.sessionToken
 	paired := s.pairedIP
 	s.mu.Unlock()
+	if pin == "" {
+		return true
+	}
 	if paired != "" && clientIP(r) != paired {
 		return false
 	}
@@ -280,7 +295,10 @@ func (s *Server) handlePair(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	if s.pairingPIN == "" {
+	s.mu.Lock()
+	activePIN := s.pairingPIN
+	s.mu.Unlock()
+	if activePIN == "" {
 		if !isLoopbackRequest(r) {
 			ip := clientIP(r)
 			s.mu.Lock()
@@ -400,6 +418,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	castTarget := s.castTarget
 	lanURLs := append([]string(nil), s.opts.LANURLs...)
 	pairedIP := s.pairedIP
+	pairingPIN := s.pairingPIN
 	lanCtrl := s.opts.LAN
 	s.mu.Unlock()
 
@@ -422,7 +441,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		TVAudioOnly:    tvAudioOnly,
 	}
 	if isLoopbackRequest(r) {
-		resp.PairingPIN = s.pairingPIN
+		resp.PairingPIN = pairingPIN
 		resp.PairedIP = pairedIP
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -437,7 +456,7 @@ func (s *Server) handleProfile(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Profile string `json:"profile"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1024)).Decode(&req); err != nil {
 		http.Error(w, "invalid json", http.StatusBadRequest)
 		return
 	}
@@ -480,7 +499,7 @@ func (s *Server) handleFPS(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		FPS int `json:"fps"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1024)).Decode(&req); err != nil {
 		http.Error(w, "invalid json", http.StatusBadRequest)
 		return
 	}
@@ -539,7 +558,7 @@ func (s *Server) handleNiri(w http.ResponseWriter, r *http.Request) {
 		ID     uint64 `json:"id"`
 		Output string `json:"output"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1024)).Decode(&req); err != nil {
 		http.Error(w, "invalid json", http.StatusBadRequest)
 		return
 	}
@@ -623,7 +642,7 @@ func (s *Server) handleNiriMove(w http.ResponseWriter, r *http.Request) {
 		ID     uint64 `json:"id"`
 		Output string `json:"output"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1024)).Decode(&req); err != nil {
 		http.Error(w, "invalid json", http.StatusBadRequest)
 		return
 	}
@@ -653,7 +672,7 @@ func (s *Server) handleNiriExtended(w http.ResponseWriter, r *http.Request) {
 		Output  string `json:"output"`
 		Mode    string `json:"mode"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1024)).Decode(&req); err != nil {
 		http.Error(w, "invalid json", http.StatusBadRequest)
 		return
 	}
@@ -791,6 +810,15 @@ func (s *Server) resetPairingLocked() {
 	s.pairedIP = ""
 	s.sessionToken = generateSessionToken()
 	s.pairFailures = make(map[string]*failBucket)
+	if s.pairingPIN != "" {
+		prev := s.pairingPIN
+		for i := 0; i < 4; i++ {
+			if next, err := GeneratePIN(); err == nil && next != prev {
+				s.pairingPIN = next
+				break
+			}
+		}
+	}
 }
 
 func (s *Server) handleLAN(w http.ResponseWriter, r *http.Request) {
@@ -859,11 +887,14 @@ func (s *Server) handleQR(w http.ResponseWriter, r *http.Request) {
 		}
 		targetURL = fmt.Sprintf("%s://%s", scheme, r.Host)
 	}
-	if s.pairingPIN != "" {
+	s.mu.Lock()
+	qrPIN := s.pairingPIN
+	s.mu.Unlock()
+	if qrPIN != "" {
 		if parsed, err := url.Parse(targetURL); err == nil {
 			q := parsed.Query()
 			if q.Get("pin") == "" {
-				q.Set("pin", s.pairingPIN)
+				q.Set("pin", qrPIN)
 				parsed.RawQuery = q.Encode()
 				targetURL = parsed.String()
 			}
@@ -901,6 +932,22 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	peerID := fmt.Sprintf("tv-%d", s.peerSeq.Add(1))
 
 	s.mu.Lock()
+	if !isLoopbackRequest(r) {
+		ip := clientIP(r)
+		if s.pairedIP != "" && s.pairedIP != ip {
+			s.mu.Unlock()
+			_ = ws.Close()
+			return
+		}
+		if s.pairingPIN != "" {
+			cookie, err := r.Cookie(sessionCookieName)
+			if err != nil || subtle.ConstantTimeCompare([]byte(cookie.Value), []byte(s.sessionToken)) != 1 {
+				s.mu.Unlock()
+				_ = ws.Close()
+				return
+			}
+		}
+	}
 	s.peers[peerID] = ws
 	wrk := s.opts.Worker
 	s.mu.Unlock()
