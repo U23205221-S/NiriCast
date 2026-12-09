@@ -51,7 +51,7 @@ nfpms:
         dst: /usr/share/licenses/niricast/LICENSE
     overrides:
       deb:
-        depends:
+        dependencies:
           - gstreamer1.0-tools
           - gstreamer1.0-plugins-base
           - gstreamer1.0-plugins-good
@@ -64,7 +64,7 @@ nfpms:
         recommends:
           - gstreamer1.0-vaapi
       rpm:
-        depends:
+        dependencies:
           - gstreamer1
           - gstreamer1-plugins-base
           - gstreamer1-plugins-good
