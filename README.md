@@ -1,6 +1,8 @@
 <div align="center">
 
-<h1>NiriCast</h1>
+<img width="100%" src="docs/assets/banner.png" alt="NiriCast — Wayland · WebRTC · Smart TV" />
+
+<br/><br/>
 
 <p><strong>Low-latency Niri (Wayland) screen casting to any Smart TV browser over WebRTC.</strong></p>
 
