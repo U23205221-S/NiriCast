@@ -152,12 +152,11 @@ func BuildPipelineSpec(cfg Config) (string, error) {
 	// (such as Niri) advance PipeWire ticks per damage-driven frame using a 1024/48000 quantum,
 	// making GstPipeWireClock run at ~1.28x at 60 fps or stall on static/24 fps scenes.
 	// Combined with pulsesrc provide-clock=false, this ensures the pipeline uses GstSystemClock.
-	// Use a low-rate keepalive-time=500 (2 fps while idle) so static Extended TV screens do not
-	// starve vah264enc CBR or WebRTC GCC/jitter buffers when motion resumes (unlike keepalive-time=16
-	// which previously caused DMA-BUF pool exhaustion before min-buffers=8 and pre-queue gldownload).
-	src := fmt.Sprintf("pipewiresrc name=pwsrc path=%d do-timestamp=true provide-clock=false min-buffers=8 keepalive-time=500", cfg.NodeID)
+	// Never set keepalive-time on pipewiresrc: holding the last DMA-BUF buffer starves Niri's
+	// PipeWire stream pool ("no available buffer in pw stream, skipping frame").
+	src := fmt.Sprintf("pipewiresrc name=pwsrc path=%d do-timestamp=true provide-clock=false min-buffers=8", cfg.NodeID)
 	if cfg.PipeWireFD > 0 {
-		src = fmt.Sprintf("pipewiresrc name=pwsrc fd=%d path=%d do-timestamp=true provide-clock=false min-buffers=8 keepalive-time=500", cfg.PipeWireFD, cfg.NodeID)
+		src = fmt.Sprintf("pipewiresrc name=pwsrc fd=%d path=%d do-timestamp=true provide-clock=false min-buffers=8", cfg.PipeWireFD, cfg.NodeID)
 	}
 
 	h264Profile := "constrained-baseline"
