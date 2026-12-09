@@ -20,7 +20,7 @@
 <sub><strong>WORKS WITH</strong></sub><br/>
 <strong>GPUs:</strong> Intel VA-API · AMD VA-API · NVIDIA NVENC · Software x264<br/>
 <strong>Smart TVs:</strong> Samsung Tizen · LG webOS · Android TV · Any modern browser<br/>
-<strong>Audio:</strong> PipeWire · EasyEffects · PulseAudio &nbsp;|&nbsp; <strong>Distros:</strong> Arch / CachyOS · Fedora · Debian / Ubuntu
+<strong>Audio:</strong> PipeWire · EasyEffects · PulseAudio &nbsp;|&nbsp; <strong>Distros:</strong> Arch / CachyOS · NixOS · Fedora · Debian / Ubuntu · openSUSE · Void
 
 <br/><br/>
 
@@ -32,21 +32,18 @@
 
 ## Get started
 
-```bash
-# Quick installer (recommended — downloads latest release, verifies SHA-256, installs deps & PATH)
-curl -fsSL https://raw.githubusercontent.com/U23205221-S/NiriCast/main/install.sh | bash
+| Distro / preference | Command |
+|---------------------|---------|
+| **Quick installer** (Arch/CachyOS, Fedora, Debian/Ubuntu, openSUSE, Void) | `curl -fsSL https://raw.githubusercontent.com/U23205221-S/NiriCast/main/install.sh \| bash` |
+| **NixOS (Flake)** — bundles GStreamer & PyGObject automatically | `nix run github:U23205221-S/NiriCast` |
+| **Debian / Ubuntu (`.deb`)** — download from [Releases](https://github.com/U23205221-S/NiriCast/releases) | `sudo apt install ./niricast_*_linux_amd64.deb` |
+| **Fedora / RHEL (`.rpm`)** — download from [Releases](https://github.com/U23205221-S/NiriCast/releases) | `sudo dnf install ./niricast_*_linux_amd64.rpm` |
+| **Arch / CachyOS local package** | `makepkg -si` using [packaging/aur/PKGBUILD](packaging/aur/PKGBUILD) |
+| **Go 1.23+** (requires GStreamer/PipeWire runtime packages) | `go install github.com/U23205221-S/NiriCast/cmd/niricast@latest` |
 
-# Debian / Ubuntu (.deb from GitHub Releases)
-sudo apt install ./niricast_*_linux_amd64.deb
-
-# Fedora / RHEL (.rpm from GitHub Releases)
-sudo dnf install ./niricast_*_linux_amd64.rpm
-
-# Go 1.23+ (requires GStreamer/PipeWire runtime packages installed)
-go install github.com/U23205221-S/NiriCast/cmd/niricast@latest
-```
-
-> **Arch / CachyOS note:** AUR account registration is currently paused upstream; you can install via `install.sh` above or build a local Arch package directly with `makepkg -si` using [packaging/aur/PKGBUILD](packaging/aur/PKGBUILD).
+> **Upgrading later:** run `niricast upgrade` (downloads the latest GitHub release, verifies SHA-256, and replaces the binary atomically; use `niricast upgrade --check` to check without installing).
+>
+> **Arch / CachyOS note:** AUR account registration is currently paused upstream; use `install.sh` or `makepkg -si` with [packaging/aur/PKGBUILD](packaging/aur/PKGBUILD).
 >
 > **If `niricast` is not found in your terminal:** `install.sh` adds `~/.local/bin` to your shell config automatically (open a new terminal to pick it up). For `go install`, add `export PATH="$(go env GOPATH)/bin:$PATH"` to your `~/.bashrc` or `~/.zshrc`.
 
@@ -103,7 +100,10 @@ Switch profiles or frame rate anytime from `/control`, the Smart TV viewer bar, 
 | `--open-control` | `false` | Open `http://127.0.0.1:3131/control` in the default browser on startup |
 | `--reset-portal` | `false` | Clear `~/.config/niricast/restore_token` and re-open the portal source picker |
 
-Subcommand: `niricast doctor` runs read-only diagnostics for PipeWire, GStreamer plugins, hardware encoders, portals, and `vkms`.
+Subcommands:
+- `niricast doctor` — runs read-only diagnostics for PipeWire, GStreamer plugins, hardware encoders, portals, and `vkms`.
+- `niricast upgrade [--check] [--force]` — checks for the latest GitHub release, verifies SHA-256, and updates the binary in place.
+- `niricast version` — prints the installed version.
 
 ---
 

@@ -9,6 +9,32 @@ FROM_SOURCE=false
 WITH_VKMS=false
 WITH_UFW=false
 NO_MODIFY_PATH=false
+TMP_DIR=""
+
+cleanup() {
+  if [ -n "$TMP_DIR" ] && [ -d "$TMP_DIR" ]; then
+    rm -rf "$TMP_DIR"
+  fi
+}
+trap cleanup EXIT
+
+if [ -t 1 ] && [ "${TERM:-}" != "dumb" ]; then
+  C_RED='\033[0;31m'
+  C_GREEN='\033[0;32m'
+  C_YELLOW='\033[1;33m'
+  C_BLUE='\033[0;34m'
+  C_CYAN='\033[0;36m'
+  C_BOLD='\033[1m'
+  C_NC='\033[0m'
+else
+  C_RED='' C_GREEN='' C_YELLOW='' C_BLUE='' C_CYAN='' C_BOLD='' C_NC=''
+fi
+
+info()  { printf '%b[info]%b  %s\n' "$C_BLUE" "$C_NC" "$*"; }
+ok()    { printf '%b[ok]%b    %s\n' "$C_GREEN" "$C_NC" "$*"; }
+warn()  { printf '%b[warn]%b  %s\n' "$C_YELLOW" "$C_NC" "$*" >&2; }
+error() { printf '%b[error]%b %s\n' "$C_RED" "$C_NC" "$*" >&2; }
+step()  { printf '\n%b==>%b %b%s%b\n' "$C_CYAN" "$C_NC" "$C_BOLD" "$*" "$C_NC"; }
 
 usage() {
   cat <<'EOF'
@@ -16,7 +42,7 @@ Usage: install.sh [options]
 
 Options:
   --skip-deps       Skip installing system GStreamer/PipeWire dependencies
-  --from-source     Build from the local checkout or clone instead of downloading a release
+  --from-source     Build from the local checkout instead of downloading a release
   --with-vkms       Enable vkms virtual monitor now and persist in /etc/modules-load.d/vkms.conf
   --with-ufw        Allow TCP port 3131 in ufw
   --no-modify-path  Do not modify shell profile files to add BIN_DIR to PATH
@@ -32,34 +58,48 @@ while [ "$#" -gt 0 ]; do
     --with-ufw) WITH_UFW=true ;;
     --no-modify-path) NO_MODIFY_PATH=true ;;
     -h|--help) usage; exit 0 ;;
-    *) echo "Unknown option: $1" >&2; usage >&2; exit 1 ;;
+    *) error "Unknown option: $1"; usage >&2; exit 1 ;;
   esac
   shift
 done
 
 install_deps() {
+  step "Installing runtime dependencies"
   if command -v pacman >/dev/null 2>&1; then
-    echo "Installing dependencies via pacman..."
+    info "Detected pacman (Arch / CachyOS / derivatives)"
     sudo pacman -S --needed --noconfirm \
       gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad \
       gst-plugin-pipewire gst-plugin-va python-gobject \
       xdg-desktop-portal xdg-desktop-portal-gnome pipewire
   elif command -v dnf >/dev/null 2>&1; then
-    echo "Installing dependencies via dnf..."
+    info "Detected dnf (Fedora / RHEL family)"
     sudo dnf install -y \
       gstreamer1 gstreamer1-plugins-base gstreamer1-plugins-good \
-      gstreamer1-plugins-bad-free gstreamer1-plugin-pipewire \
+      gstreamer1-plugins-bad-free pipewire-gstreamer \
       gstreamer1-vaapi python3-gobject xdg-desktop-portal \
       xdg-desktop-portal-gnome pipewire
   elif command -v apt-get >/dev/null 2>&1; then
-    echo "Installing dependencies via apt..."
+    info "Detected apt-get (Debian / Ubuntu / derivatives)"
     sudo apt-get update
     sudo apt-get install -y \
       gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
       gstreamer1.0-plugins-bad gstreamer1.0-pipewire gstreamer1.0-vaapi \
       python3-gi xdg-desktop-portal xdg-desktop-portal-gnome pipewire
+  elif command -v zypper >/dev/null 2>&1; then
+    info "Detected zypper (openSUSE)"
+    sudo zypper --non-interactive install --no-recommends \
+      gstreamer gstreamer-plugins-base gstreamer-plugins-good \
+      gstreamer-plugins-bad gstreamer-plugins-vaapi pipewire \
+      pipewire-modules-0_3 python3-gobject \
+      xdg-desktop-portal xdg-desktop-portal-gnome
+  elif command -v xbps-install >/dev/null 2>&1; then
+    info "Detected xbps-install (Void Linux)"
+    sudo xbps-install -Sy \
+      gstreamer1 gst-plugins-base1 gst-plugins-good1 gst-plugins-bad1 \
+      pipewire python3-gobject \
+      xdg-desktop-portal xdg-desktop-portal-gnome
   else
-    echo "Unsupported package manager. Install GStreamer, PipeWire, PyGObject, and xdg-desktop-portal manually." >&2
+    warn "Unsupported package manager. Install GStreamer, PipeWire, PyGObject, and xdg-desktop-portal-gnome manually (or use flake.nix on NixOS)."
   fi
 }
 
@@ -95,6 +135,7 @@ configure_path() {
 
   local portable_bin_dir="$bin_dir"
   if [ "$bin_dir" = "$HOME" ]; then
+    # shellcheck disable=SC2016
     portable_bin_dir='$HOME'
   elif [ "${bin_dir#"$HOME/"}" != "$bin_dir" ]; then
     portable_bin_dir="\$HOME/${bin_dir#"$HOME/"}"
@@ -106,7 +147,7 @@ configure_path() {
   local rc_file path_line reload_cmd
   case "$shell_name" in
     fish)
-      rc_file="${XDG_CONFIG_HOME:-$HOME/.config}/fish/config.fish"
+      rc_file="${XDG_CONFIG_HOME:-$HOME/.config}/fish/conf.d/niricast.fish"
       path_line="fish_add_path \"$portable_bin_dir\""
       reload_cmd="source \"$rc_file\""
       ;;
@@ -127,41 +168,48 @@ configure_path() {
       ;;
   esac
 
-  echo ""
-  echo "Warning: $bin_dir is not in your PATH."
+  warn "$bin_dir is not in your PATH."
 
   if [ "$NO_MODIFY_PATH" = true ]; then
-    echo "Add it to $rc_file by appending:"
-    echo "  $path_line"
-    echo "Then run: $reload_cmd"
+    info "Add it to $rc_file by appending:"
+    printf '  %s\n' "$path_line"
+    info "Then run: $reload_cmd"
+    return 0
+  fi
+
+  if [ -L "$rc_file" ]; then
+    warn "$rc_file is a symlink; skipping automatic edit. Add manually: $path_line"
     return 0
   fi
 
   if [ -f "$rc_file" ] && (grep -Fq "$bin_dir" "$rc_file" || grep -Fq "$portable_bin_dir" "$rc_file"); then
-    echo "$bin_dir is already configured in $rc_file."
-    echo "Run '$reload_cmd' or open a new terminal to use 'niricast' directly."
+    info "$bin_dir is already configured in $rc_file."
+    info "Run '$reload_cmd' or open a new terminal to use 'niricast' directly."
     return 0
   fi
 
-  mkdir -p "$(dirname "$rc_file")"
-  {
-    echo ""
-    echo "# Added by niricast installer"
-    echo "$path_line"
-  } >> "$rc_file"
-
-  echo "Added $bin_dir to $rc_file."
-  echo "Run '$reload_cmd' or open a new terminal to use 'niricast' directly."
+  if mkdir -p "$(dirname "$rc_file")" 2>/dev/null && {
+    printf '\n# Added by niricast installer\n'
+    printf '%s\n' "$path_line"
+  } >> "$rc_file" 2>/dev/null; then
+    ok "Added $bin_dir to $rc_file."
+    info "Run '$reload_cmd' or open a new terminal to use 'niricast' directly."
+  else
+    warn "Could not write to $rc_file. Add this line manually:"
+    printf '  %s\n' "$path_line"
+    info "Then run: $reload_cmd"
+  fi
 }
 
 install_binary() {
+  step "Installing niricast binary"
   mkdir -p "$BIN_DIR" "$APP_DIR"
   if [ "$FROM_SOURCE" = true ] || [ -f "./cmd/niricast/main.go" ]; then
     if ! command -v go >/dev/null 2>&1; then
-      echo "Go is required for --from-source installation." >&2
+      error "Go is required for --from-source installation."
       exit 1
     fi
-    echo "Building niricast from source..."
+    info "Building niricast from local source..."
     go build -ldflags="-s -w" -o "$BIN_DIR/niricast" ./cmd/niricast
     if [ -f "./packaging/niricast.desktop" ]; then
       install_desktop_entry "./packaging/niricast.desktop"
@@ -169,90 +217,60 @@ install_binary() {
     return
   fi
 
+  local arch goarch
   arch="$(uname -m)"
   case "$arch" in
     x86_64|amd64) goarch="amd64" ;;
     aarch64|arm64) goarch="arm64" ;;
-    *) echo "Unsupported architecture: $arch" >&2; exit 1 ;;
+    *) error "Unsupported architecture: $arch"; exit 1 ;;
   esac
 
-  tmp_dir="$(mktemp -d)"
-  trap 'rm -rf "$tmp_dir"' EXIT
+  TMP_DIR="$(mktemp -d)"
 
+  local api_url tag ver archive tar_url checksum_url expected actual
   api_url="https://api.github.com/repos/$REPO/releases/latest"
   tag="$(curl -fsSL "$api_url" | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n1)"
   if [ -z "$tag" ]; then
-    echo "No GitHub release found for $REPO. Re-run from a local clone with --from-source." >&2
+    error "No GitHub release found for $REPO. Re-run from a local clone with --from-source."
     exit 1
   fi
   ver="${tag#v}"
   archive="niricast_${ver}_linux_${goarch}.tar.gz"
   tar_url="https://github.com/$REPO/releases/download/$tag/$archive"
   checksum_url="https://github.com/$REPO/releases/download/$tag/checksums.txt"
-  echo "Downloading $tar_url..."
-  curl -fsSL "$tar_url" -o "$tmp_dir/$archive"
-  if curl -fsSL "$checksum_url" -o "$tmp_dir/checksums.txt" 2>/dev/null; then
-    expected="$(awk -v f="$archive" '$2 == f || $2 == ("*" f) { print $1; exit }' "$tmp_dir/checksums.txt")"
-    if [ -n "$expected" ]; then
-      if command -v sha256sum >/dev/null 2>&1; then
-        actual="$(sha256sum "$tmp_dir/$archive" | awk '{print $1}')"
-      elif command -v shasum >/dev/null 2>&1; then
-        actual="$(shasum -a 256 "$tmp_dir/$archive" | awk '{print $1}')"
-      else
-        actual=""
-      fi
-      if [ -n "$actual" ] && [ "$actual" != "$expected" ]; then
-        echo "Checksum mismatch for $archive (expected $expected, got $actual)." >&2
-        exit 1
-      fi
-    fi
+
+  info "Downloading $archive ($tag)..."
+  curl -fsSL "$tar_url" -o "$TMP_DIR/$archive"
+
+  info "Verifying SHA-256 checksum..."
+  if ! curl -fsSL "$checksum_url" -o "$TMP_DIR/checksums.txt"; then
+    error "Failed to download checksums.txt from $checksum_url; aborting."
+    exit 1
   fi
-  tar -xzf "$tmp_dir/$archive" -C "$tmp_dir"
-  install -m 755 "$tmp_dir/niricast" "$BIN_DIR/niricast"
-  if [ -f "$tmp_dir/packaging/niricast.desktop" ]; then
-    install_desktop_entry "$tmp_dir/packaging/niricast.desktop"
+  expected="$(awk -v f="$archive" '$2 == f || $2 == ("*" f) { print $1; exit }' "$TMP_DIR/checksums.txt")"
+  if [ -z "$expected" ]; then
+    error "Checksum entry for $archive not found in checksums.txt; aborting."
+    exit 1
   fi
-}
-
-ensure_path() {
-  case ":$PATH:" in
-    *":$BIN_DIR:"*) return 0 ;;
-  esac
-
-  shell_name="$(basename "${SHELL:-}")"
-  rc_file=""
-  export_line="export PATH=\"$BIN_DIR:\$PATH\""
-  marker="# niricast installer"
-
-  case "$shell_name" in
-    zsh) rc_file="$HOME/.zshrc" ;;
-    bash) rc_file="$HOME/.bashrc" ;;
-    fish)
-      fish_conf_dir="${XDG_CONFIG_HOME:-$HOME/.config}/fish/conf.d"
-      fish_conf="$fish_conf_dir/niricast.fish"
-      if [ ! -L "$fish_conf" ] && mkdir -p "$fish_conf_dir" 2>/dev/null; then
-        printf '%s\nfish_add_path "%s"\n' "$marker" "$BIN_DIR" > "$fish_conf"
-        echo "Added $BIN_DIR to $fish_conf"
-        echo "Current terminal: fish_add_path \"$BIN_DIR\""
-        return 0
-      fi
-      ;;
-    *) rc_file="$HOME/.profile" ;;
-  esac
-
-  if [ -n "$rc_file" ] && [ ! -L "$rc_file" ]; then
-    if [ -f "$rc_file" ] && grep -Fq "$BIN_DIR" "$rc_file"; then
-      return 0
-    fi
-    if { printf '\n%s\n%s\n' "$marker" "$export_line" >> "$rc_file"; } 2>/dev/null; then
-      echo "Added $BIN_DIR to $rc_file (open a new terminal to use 'niricast')."
-      echo "Current terminal: $export_line"
-      return 0
-    fi
+  if command -v sha256sum >/dev/null 2>&1; then
+    actual="$(sha256sum "$TMP_DIR/$archive" | awk '{print $1}')"
+  elif command -v shasum >/dev/null 2>&1; then
+    actual="$(shasum -a 256 "$TMP_DIR/$archive" | awk '{print $1}')"
+  else
+    error "Neither sha256sum nor shasum is available to verify $archive."
+    exit 1
   fi
+  if [ "$actual" != "$expected" ]; then
+    error "Checksum mismatch for $archive (expected $expected, got $actual)."
+    exit 1
+  fi
+  ok "SHA-256 verified."
 
-  echo "Note: $BIN_DIR is not in your PATH. Add this line to your shell config:"
-  echo "  $export_line"
+  tar -xzf "$TMP_DIR/$archive" -C "$TMP_DIR"
+  install -m 755 "$TMP_DIR/niricast" "$BIN_DIR/niricast"
+  if [ -f "$TMP_DIR/packaging/niricast.desktop" ]; then
+    install_desktop_entry "$TMP_DIR/packaging/niricast.desktop"
+  fi
 }
 
 if [ "$SKIP_DEPS" = false ]; then
@@ -260,21 +278,25 @@ if [ "$SKIP_DEPS" = false ]; then
 fi
 
 install_binary
-ensure_path
+configure_path
 
 if [ "$WITH_VKMS" = true ]; then
+  step "Configuring vkms virtual monitor"
   sudo modprobe vkms
   echo vkms | sudo tee /etc/modules-load.d/vkms.conf >/dev/null
+  ok "vkms enabled and persisted."
 fi
 
 if [ "$WITH_UFW" = true ] && command -v ufw >/dev/null 2>&1; then
+  step "Opening TCP port 3131 in ufw"
   sudo ufw allow 3131/tcp
+  ok "ufw rule added."
 fi
 
-echo ""
-echo "Installed niricast to $BIN_DIR/niricast"
-echo "Desktop entry installed to $APP_DIR/niricast.desktop"
-configure_path
-echo ""
-echo "Running diagnostics:"
+step "Installation complete"
+ok "Binary:        $BIN_DIR/niricast"
+ok "Desktop entry: $APP_DIR/niricast.desktop"
+info "Keep up to date later with: niricast upgrade"
+
+step "Running diagnostics"
 "$BIN_DIR/niricast" doctor || true

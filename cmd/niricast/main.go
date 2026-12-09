@@ -18,18 +18,30 @@ import (
 	"github.com/U23205221-S/NiriCast/internal/niri"
 	"github.com/U23205221-S/NiriCast/internal/server"
 	"github.com/U23205221-S/NiriCast/internal/stream"
+	"github.com/U23205221-S/NiriCast/internal/upgrade"
 	"github.com/U23205221-S/NiriCast/internal/web"
 	"github.com/U23205221-S/NiriCast/internal/worker"
 )
 
+var version = "dev"
+
 func main() {
-	if len(os.Args) > 1 && os.Args[1] == "doctor" {
-		results := doctor.Run(context.Background(), nil)
-		fmt.Print(doctor.FormatReport(results))
-		if doctor.HasFailures(results) {
-			os.Exit(1)
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "version", "--version", "-v":
+			fmt.Printf("niricast %s\n", version)
+			return
+		case "doctor":
+			results := doctor.Run(context.Background(), nil)
+			fmt.Print(doctor.FormatReport(results))
+			if doctor.HasFailures(results) {
+				os.Exit(1)
+			}
+			return
+		case "upgrade":
+			runUpgrade(os.Args[2:])
+			return
 		}
-		return
 	}
 
 	port := flag.Int("port", 3131, "HTTP port the TV browser connects to")
@@ -195,4 +207,29 @@ func main() {
 		stop()
 		log.Fatalf("localhost server: %v", err)
 	}
+}
+
+func runUpgrade(args []string) {
+	fs := flag.NewFlagSet("upgrade", flag.ExitOnError)
+	checkOnly := fs.Bool("check", false, "check if a newer release is available without installing")
+	force := fs.Bool("force", false, "reinstall the latest release even if already up to date")
+	_ = fs.Parse(args)
+	if fs.NArg() > 0 {
+		fmt.Fprintf(os.Stderr, "niricast upgrade: unexpected arguments: %v\nUsage: niricast upgrade [--check] [--force]\n", fs.Args())
+		os.Exit(2)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+
+	res, err := upgrade.Run(ctx, upgrade.Options{
+		CurrentVersion: version,
+		CheckOnly:      *checkOnly,
+		Force:          *force,
+	})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "niricast upgrade: %v\n", err)
+		os.Exit(1)
+	}
+	fmt.Println(res.Message)
 }
