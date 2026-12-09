@@ -4,7 +4,7 @@ Thanks for helping improve **NiriCast**!
 
 ## Development setup
 
-1. Install Go 1.23+ and the Linux runtime dependencies (`gstreamer`, `gst-plugin-pipewire`, `gst-plugin-va`, `python-gobject`, `xdg-desktop-portal`, `pipewire`).
+1. Install Go 1.23+ and the Linux runtime dependencies (`gstreamer`, `gst-plugin-pipewire`, `gst-plugin-va`, `python-gobject`, `xdg-desktop-portal`, `xdg-desktop-portal-gnome`, `pipewire`).
 2. Verify your environment:
    ```bash
    go run ./cmd/niricast doctor
@@ -14,6 +14,7 @@ Thanks for helping improve **NiriCast**!
    go vet ./...
    go test -count=1 -race ./...
    bash -n install.sh
+   shellcheck install.sh
    python3 -m py_compile internal/worker/gst_worker.py
    ```
 

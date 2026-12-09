@@ -33,7 +33,7 @@ build() {
     -trimpath \
     -mod=readonly \
     -modcacherw \
-    -ldflags="-s -w" \
+    -ldflags="-s -w -X main.version=${pkgver}" \
     -o niricast \
     ./cmd/niricast
 }
