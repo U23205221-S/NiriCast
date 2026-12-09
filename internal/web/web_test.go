@@ -27,7 +27,7 @@ func TestViewerHTML(t *testing.T) {
 		{"zero playout delay hint to prevent buffer buildup", "playoutDelayHint"},
 		{"manual 30/60 fps selector endpoint", "/api/fps"},
 		{"session PIN pairing endpoint", "/api/pair"},
-		{"single-field numeric PIN input", `inputmode="numeric"`},
+		{"single-field numeric PIN input for Smart TV IME", `type="tel" inputmode="numeric"`},
 		{"audio mute/unmute toggle", "btn-audio"},
 		{"dedicated audio element separate from video", `<audio id="audio"`},
 		{"accumulates video and audio tracks on MediaStream", "addTrack"},

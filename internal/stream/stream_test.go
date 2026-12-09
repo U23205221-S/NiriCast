@@ -58,7 +58,7 @@ func TestBuildPipelineSpec(t *testing.T) {
 				Encoder: stream.EncoderVAAPI,
 			},
 			wantContains: []string{
-				"pipewiresrc name=pwsrc path=42 do-timestamp=true provide-clock=false min-buffers=8",
+				"pipewiresrc name=pwsrc path=42 do-timestamp=true provide-clock=false min-buffers=8 keepalive-time=500",
 				"video/x-raw(memory:DMABuf),format=DMA_DRM",
 				"XR24:0x0100000000000002",
 				"glupload ! glcolorconvert ! video/x-raw(memory:GLMemory),format=NV12 ! gldownload ! queue leaky=downstream max-size-buffers=1",
@@ -79,7 +79,7 @@ func TestBuildPipelineSpec(t *testing.T) {
 				"XR24:0x0100000000000008",
 				"framerate=",
 				"resend-last=true",
-				"keepalive-time=",
+				"keepalive-time=16",
 				"leaky=downstream max-size-buffers=2",
 			},
 		},
@@ -94,7 +94,7 @@ func TestBuildPipelineSpec(t *testing.T) {
 				AudioDevice: "alsa_output.pci-0000_00_1f.3.HiFi__Speaker__sink.monitor",
 			},
 			wantContains: []string{
-				"pipewiresrc name=pwsrc fd=7 path=99 do-timestamp=true provide-clock=false min-buffers=8",
+				"pipewiresrc name=pwsrc fd=7 path=99 do-timestamp=true provide-clock=false min-buffers=8 keepalive-time=500",
 				"vah264enc",
 				"bitrate=16000",
 				"ref-frames=1",

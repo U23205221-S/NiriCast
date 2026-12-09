@@ -70,8 +70,8 @@
   <h1 id="pin-heading">Pair Smart TV</h1>
   <form id="pin-form" action="/api/pair" method="POST" novalidate>
     <label for="pin-input">Session PIN (4 digits)</label>
-    <input id="pin-input" name="pin" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{4}" maxlength="4" required autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="done" aria-describedby="pin-help pin-error">
     <p id="pin-help">Shown in the laptop control panel or terminal.</p>
+    <input id="pin-input" name="pin" type="tel" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{4}" maxlength="4" autofocus required autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="done" aria-describedby="pin-help pin-error">
     <p id="pin-error" role="status" aria-live="polite"></p>
     <button id="pin-submit" type="submit">Connect</button>
   </form>
@@ -141,6 +141,11 @@
     pinInput.setAttribute("aria-invalid", message ? "true" : "false");
     pinSubmit.disabled = false;
     pinInput.focus();
+    setTimeout(function () {
+      if (!pinGate.hidden) {
+        pinInput.focus();
+      }
+    }, 80);
   }
 
   function hidePinGate() {
@@ -446,6 +451,8 @@
   ["mousemove", "keydown", "click"].forEach(function (n) { document.addEventListener(n, wake); });
 
   pinInput.addEventListener("input", function () {
+    var digits = (pinInput.value || "").replace(/[^0-9]/g, "").slice(0, 4);
+    if (pinInput.value !== digits) { pinInput.value = digits; }
     pinError.textContent = "";
     pinInput.setAttribute("aria-invalid", "false");
   });
@@ -480,7 +487,6 @@
   btnFull.addEventListener("click", function () { if (isFull()) { exitFull(); } else { requestFull(); } });
 
   updateAudioButton();
-  btnGaming.focus();
   wake();
   bootstrap();
 }());
