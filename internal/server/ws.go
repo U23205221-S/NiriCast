@@ -74,6 +74,9 @@ func (c *WSConn) ReadText() ([]byte, error) {
 		}
 		opcode := hdr[0] & 0x0f
 		masked := (hdr[1] & 0x80) != 0
+		if !masked {
+			return nil, errors.New("unmasked client websocket frame")
+		}
 		length := uint64(hdr[1] & 0x7f)
 
 		switch length {

@@ -24,9 +24,11 @@ import (
 )
 
 const (
-	sessionCookieName = "niricast_session"
-	maxPairFailures   = 5
-	pairFailWindow    = 30 * time.Second
+	sessionCookieName     = "niricast_session"
+	maxPairFailures       = 5
+	maxGlobalPairFailures = 15
+	pairFailWindow        = 30 * time.Second
+	maxConcurrentPeers    = 4
 )
 
 // GeneratePIN returns a cryptographically random 4-digit pairing PIN.
@@ -41,7 +43,7 @@ func GeneratePIN() (string, error) {
 func generateSessionToken() string {
 	buf := make([]byte, 32)
 	if _, err := rand.Read(buf); err != nil {
-		return fmt.Sprintf("fallback-%d", time.Now().UnixNano())
+		panic("niricast: crypto/rand failed while generating session token: " + err.Error())
 	}
 	return hex.EncodeToString(buf)
 }
@@ -98,9 +100,10 @@ type Server struct {
 	opts            Options
 	pairingPIN      string
 	sessionToken    string
-	pairedIP        string
-	pairFailures    map[string]*failBucket
-	portalReady     bool
+	pairedIP           string
+	pairFailures       map[string]*failBucket
+	globalPairFailures int
+	portalReady        bool
 	nodeID          uint32
 	castTarget      string
 	peerSeq         atomic.Uint64
@@ -160,7 +163,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/lan", s.requireLoopback(s.requireSameOrigin(s.handleLAN)))
 	mux.HandleFunc("/api/unpair", s.requireLoopback(s.requireSameOrigin(s.handleUnpair)))
 	mux.HandleFunc("/api/qr.svg", s.requireLoopback(s.handleQR))
-	return withSecurityHeaders(mux)
+	return withSecurityHeaders(s.requireSafeLoopbackHost(mux))
 }
 
 // ViewerHandler returns the restricted HTTP handler for the LAN listener (Smart TV viewer only).
@@ -168,7 +171,7 @@ func (s *Server) Handler() http.Handler {
 func (s *Server) ViewerHandler() http.Handler {
 	mux := http.NewServeMux()
 	s.registerViewerRoutes(mux)
-	return withSecurityHeaders(mux)
+	return withSecurityHeaders(s.requireSafeLoopbackHost(mux))
 }
 
 func withSecurityHeaders(next http.Handler) http.Handler {
@@ -245,9 +248,36 @@ func (s *Server) requireSameOrigin(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+func isAllowedLoopbackHost(host string) bool {
+	host = strings.TrimSpace(host)
+	if host == "" {
+		return false
+	}
+	h := host
+	if parsedHost, _, err := net.SplitHostPort(host); err == nil {
+		h = parsedHost
+	}
+	h = strings.Trim(h, "[]")
+	if strings.EqualFold(h, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(h)
+	return ip != nil && ip.IsLoopback()
+}
+
+func (s *Server) requireSafeLoopbackHost(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if isLoopbackRequest(r) && !isAllowedLoopbackHost(r.Host) {
+			http.Error(w, "forbidden: invalid Host header for loopback listener", http.StatusForbidden)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 func (s *Server) requireLoopback(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !isLoopbackRequest(r) {
+		if !isLoopbackRequest(r) || !isAllowedLoopbackHost(r.Host) {
 			http.Error(w, "forbidden: control endpoints are localhost-only", http.StatusForbidden)
 			return
 		}
@@ -363,6 +393,10 @@ func (s *Server) handlePair(w http.ResponseWriter, r *http.Request) {
 		} else {
 			bucket.count++
 		}
+		s.globalPairFailures++
+		if s.globalPairFailures >= maxGlobalPairFailures {
+			s.resetPairingLocked()
+		}
 		s.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusUnauthorized)
@@ -370,6 +404,7 @@ func (s *Server) handlePair(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	delete(s.pairFailures, ip)
+	s.globalPairFailures = 0
 	if !isLocal {
 		s.pairedIP = ip
 	}
@@ -810,6 +845,7 @@ func (s *Server) resetPairingLocked() {
 	s.pairedIP = ""
 	s.sessionToken = generateSessionToken()
 	s.pairFailures = make(map[string]*failBucket)
+	s.globalPairFailures = 0
 	if s.pairingPIN != "" {
 		prev := s.pairingPIN
 		for i := 0; i < 4; i++ {
@@ -867,12 +903,36 @@ func (s *Server) handleUnpair(w http.ResponseWriter, r *http.Request) {
 	s.handleStatus(w, r)
 }
 
+func (s *Server) isAllowedQRURL(raw string) bool {
+	parsed, err := url.Parse(raw)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+		return false
+	}
+	if isAllowedLoopbackHost(parsed.Host) {
+		return true
+	}
+	s.mu.Lock()
+	lanURLs := append([]string(nil), s.opts.LANURLs...)
+	s.mu.Unlock()
+	for _, allowed := range lanURLs {
+		ap, err := url.Parse(allowed)
+		if err == nil && strings.EqualFold(ap.Scheme, parsed.Scheme) && strings.EqualFold(ap.Host, parsed.Host) {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Server) handleQR(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	targetURL := r.URL.Query().Get("url")
+	targetURL := strings.TrimSpace(r.URL.Query().Get("url"))
+	if targetURL != "" && !s.isAllowedQRURL(targetURL) {
+		http.Error(w, "invalid qr target url", http.StatusBadRequest)
+		return
+	}
 	if targetURL == "" {
 		s.mu.Lock()
 		if len(s.opts.LANURLs) > 0 {
@@ -911,9 +971,14 @@ func (s *Server) handleQR(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	if len(s.peers) >= maxConcurrentPeers {
+		s.mu.Unlock()
+		http.Error(w, "too many concurrent viewer connections", http.StatusTooManyRequests)
+		return
+	}
 	if !isLoopbackRequest(r) {
 		ip := clientIP(r)
-		s.mu.Lock()
 		if s.pairedIP != "" && s.pairedIP != ip {
 			s.mu.Unlock()
 			http.Error(w, "forbidden: another TV is already paired", http.StatusForbidden)
@@ -922,8 +987,8 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 		if s.pairedIP == "" {
 			s.pairedIP = ip
 		}
-		s.mu.Unlock()
 	}
+	s.mu.Unlock()
 	ws, err := UpgradeWS(w, r)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -932,6 +997,11 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	peerID := fmt.Sprintf("tv-%d", s.peerSeq.Add(1))
 
 	s.mu.Lock()
+	if len(s.peers) >= maxConcurrentPeers {
+		s.mu.Unlock()
+		_ = ws.Close()
+		return
+	}
 	if !isLoopbackRequest(r) {
 		ip := clientIP(r)
 		if s.pairedIP != "" && s.pairedIP != ip {
