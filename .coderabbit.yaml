@@ -1,0 +1,82 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: "en-US"
+
+reviews:
+  profile: "chill"
+  request_changes_workflow: false
+  high_level_summary: true
+  collapse_walkthrough: true
+  poem: false
+  enable_prompt_for_ai_agents: true
+
+  auto_review:
+    enabled: true
+    drafts: false
+    base_branches:
+      - "main"
+
+  pre_merge_checks:
+    title:
+      mode: "warning"
+      requirements: "Use Conventional Commits format (e.g., feat(scope): ..., fix(scope): ..., chore(scope): ...) and keep the title concise."
+    description:
+      mode: "warning"
+
+  finishing_touches:
+    unit_tests:
+      enabled: true
+    simplify:
+      enabled: true
+    autofix:
+      enabled: true
+    fix_ci:
+      enabled: true
+    resolve_merge_conflict:
+      enabled: true
+
+  path_filters:
+    - "!docs/assets/**"
+    - "!**/__pycache__/**"
+    - "!**/*.pyc"
+
+  path_instructions:
+    - path: "**/*.go"
+      instructions: |
+        - Preserve the project's minimal/stdlib-first Go design; flag unnecessary third-party dependencies.
+        - Verify errors are wrapped with context where appropriate and not silently ignored.
+        - Check goroutine lifecycles, context cancellation, and potential data races or resource leaks.
+    - path: "internal/server/**"
+      instructions: |
+        - Review HTTP and WebSocket handlers for LAN exposure risks, input validation, and clean connection teardown.
+    - path: "internal/worker/**/*.py"
+      instructions: |
+        - Check GStreamer pipeline setup/teardown, signal handling, and clean error reporting to the Go supervisor.
+    - path: "internal/web/**"
+      instructions: |
+        - Embedded static UI (go:embed): check for XSS risks when interpolating dynamic data into the DOM and verify WebSocket reconnect/error handling.
+    - path: "install.sh"
+      instructions: |
+        - Check quoting, safe error handling, idempotency, and Arch/Linux portability.
+
+  tools:
+    golangci-lint:
+      enabled: true
+    ruff:
+      enabled: true
+    shellcheck:
+      enabled: true
+    actionlint:
+      enabled: true
+    gitleaks:
+      enabled: true
+
+knowledge_base:
+  web_search:
+    enabled: true
+  code_guidelines:
+    enabled: true
+    filePatterns:
+      - "CONTRIBUTING.md"
+  learnings:
+    scope: "local"
+    approval_delay: 0
