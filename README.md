@@ -9,21 +9,24 @@ Send your Niri (Wayland) desktop to a Smart TV browser over the local network. N
 ## Installation
 
 ### Option 1 — Quick installer (recommended)
-Downloads the latest prebuilt release (`linux/amd64` or `linux/arm64`), verifies its SHA-256 checksum, installs GStreamer/PipeWire system dependencies (Arch, Fedora, Debian/Ubuntu), adds the desktop entry, and runs `niricast doctor`:
+Downloads the latest prebuilt release (`linux/amd64` or `linux/arm64`), verifies its SHA-256 checksum, installs GStreamer/PipeWire system dependencies (Arch, Fedora, Debian/Ubuntu), configures `PATH` for `bash`/`zsh`/`fish` if `~/.local/bin` is missing (pass `--no-modify-path` to skip), adds the desktop entry, and runs `niricast doctor`:
 ```bash
 curl -fsSL https://raw.githubusercontent.com/U23205221-S/NiriCast/main/install.sh | bash
 ```
 From a local clone, pass `--from-source` (add `--with-vkms` for Extended TV Display and `--with-ufw` to allow TCP port `3131`).
 
-### Option 2 — `go install`
-Install the runtime dependencies for your distro first (on Arch / CachyOS: `sudo pacman -S gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-plugin-pipewire gst-plugin-va python-gobject xdg-desktop-portal xdg-desktop-portal-gnome pipewire`), then:
+### Option 2 — Arch / CachyOS (`PKGBUILD` / `makepkg`)
+Install as a native `pacman` package using [packaging/aur/PKGBUILD](packaging/aur/PKGBUILD) (verified with SHA-256; AUR publication pending Arch reopening new account registrations):
 ```bash
-go install github.com/U23205221-S/NiriCast/cmd/niricast@latest
+mkdir -p /tmp/niricast-pkg && cd /tmp/niricast-pkg && curl -fsSLO https://raw.githubusercontent.com/U23205221-S/NiriCast/main/packaging/aur/PKGBUILD && makepkg -si
 ```
 
-### Option 3 — Prebuilt tarball or Arch AUR template
-- Download `niricast_<version>_linux_<arch>.tar.gz` and `checksums.txt` from [GitHub Releases](https://github.com/U23205221-S/NiriCast/releases).
-- An Arch Linux `PKGBUILD` template is included in [packaging/aur/PKGBUILD](packaging/aur/PKGBUILD).
+### Option 3 — `go install` or prebuilt tarball
+- Install the runtime dependencies for your distro first (on Arch / CachyOS: `sudo pacman -S gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-plugin-pipewire gst-plugin-va python-gobject xdg-desktop-portal xdg-desktop-portal-gnome pipewire`), then:
+  ```bash
+  go install github.com/U23205221-S/NiriCast/cmd/niricast@latest
+  ```
+- Or download `niricast_<version>_linux_<arch>.tar.gz` and `checksums.txt` from [GitHub Releases](https://github.com/U23205221-S/NiriCast/releases).
 
 ## Quick start
 
