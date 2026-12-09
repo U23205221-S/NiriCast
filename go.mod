@@ -1,3 +1,3 @@
-module github.com/renzosandovalmio/niricast
+module github.com/U23205221-S/NiriCast
 
-go 1.27.4
+go 1.23

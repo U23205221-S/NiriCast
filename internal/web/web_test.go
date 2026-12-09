@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/renzosandovalmio/niricast/internal/web"
+	"github.com/U23205221-S/NiriCast/internal/web"
 )
 
 func TestViewerHTML(t *testing.T) {

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/renzosandovalmio/niricast/internal/audio"
+	"github.com/U23205221-S/NiriCast/internal/audio"
 )
 
 func TestControllerEnableAndDisableTVOnly(t *testing.T) {

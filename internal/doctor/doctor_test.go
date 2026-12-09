@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/renzosandovalmio/niricast/internal/doctor"
+	"github.com/U23205221-S/NiriCast/internal/doctor"
 )
 
 func TestDoctorRunHealthyAndWarn(t *testing.T) {

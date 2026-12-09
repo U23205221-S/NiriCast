@@ -6,7 +6,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/renzosandovalmio/niricast/internal/niri"
+	"github.com/U23205221-S/NiriCast/internal/niri"
 )
 
 func TestControllerDynamicCastActions(t *testing.T) {

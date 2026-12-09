@@ -13,14 +13,14 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/renzosandovalmio/niricast/internal/audio"
-	"github.com/renzosandovalmio/niricast/internal/doctor"
-	"github.com/renzosandovalmio/niricast/internal/netinfo"
-	"github.com/renzosandovalmio/niricast/internal/niri"
-	"github.com/renzosandovalmio/niricast/internal/server"
-	"github.com/renzosandovalmio/niricast/internal/stream"
-	"github.com/renzosandovalmio/niricast/internal/web"
-	"github.com/renzosandovalmio/niricast/internal/worker"
+	"github.com/U23205221-S/NiriCast/internal/audio"
+	"github.com/U23205221-S/NiriCast/internal/doctor"
+	"github.com/U23205221-S/NiriCast/internal/netinfo"
+	"github.com/U23205221-S/NiriCast/internal/niri"
+	"github.com/U23205221-S/NiriCast/internal/server"
+	"github.com/U23205221-S/NiriCast/internal/stream"
+	"github.com/U23205221-S/NiriCast/internal/web"
+	"github.com/U23205221-S/NiriCast/internal/worker"
 )
 
 func main() {

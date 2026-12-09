@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/renzosandovalmio/niricast/internal/stream"
+	"github.com/U23205221-S/NiriCast/internal/stream"
 )
 
 //go:embed gst_worker.py

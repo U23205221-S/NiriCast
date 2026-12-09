@@ -16,11 +16,11 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/renzosandovalmio/niricast/internal/audio"
-	"github.com/renzosandovalmio/niricast/internal/niri"
-	"github.com/renzosandovalmio/niricast/internal/qr"
-	"github.com/renzosandovalmio/niricast/internal/stream"
-	"github.com/renzosandovalmio/niricast/internal/worker"
+	"github.com/U23205221-S/NiriCast/internal/audio"
+	"github.com/U23205221-S/NiriCast/internal/niri"
+	"github.com/U23205221-S/NiriCast/internal/qr"
+	"github.com/U23205221-S/NiriCast/internal/stream"
+	"github.com/U23205221-S/NiriCast/internal/worker"
 )
 
 const (

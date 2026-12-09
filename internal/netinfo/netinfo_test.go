@@ -5,7 +5,7 @@ import (
 	"net"
 	"testing"
 
-	"github.com/renzosandovalmio/niricast/internal/netinfo"
+	"github.com/U23205221-S/NiriCast/internal/netinfo"
 )
 
 func TestDetectPrimaryLANIP(t *testing.T) {

@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/renzosandovalmio/niricast/internal/qr"
+	"github.com/U23205221-S/NiriCast/internal/qr"
 )
 
 func TestEncodeSVG(t *testing.T) {

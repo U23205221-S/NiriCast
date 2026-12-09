@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/renzosandovalmio/niricast/internal/stream"
-	"github.com/renzosandovalmio/niricast/internal/worker"
+	"github.com/U23205221-S/NiriCast/internal/stream"
+	"github.com/U23205221-S/NiriCast/internal/worker"
 )
 
 func TestPendingOfferQueuedUntilPortalReady(t *testing.T) {

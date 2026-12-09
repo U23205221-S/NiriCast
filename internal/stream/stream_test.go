@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/renzosandovalmio/niricast/internal/stream"
+	"github.com/U23205221-S/NiriCast/internal/stream"
 )
 
 func TestDetectEncoder(t *testing.T) {

@@ -13,11 +13,11 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/renzosandovalmio/niricast/internal/audio"
-	"github.com/renzosandovalmio/niricast/internal/niri"
-	"github.com/renzosandovalmio/niricast/internal/server"
-	"github.com/renzosandovalmio/niricast/internal/stream"
-	"github.com/renzosandovalmio/niricast/internal/worker"
+	"github.com/U23205221-S/NiriCast/internal/audio"
+	"github.com/U23205221-S/NiriCast/internal/niri"
+	"github.com/U23205221-S/NiriCast/internal/server"
+	"github.com/U23205221-S/NiriCast/internal/stream"
+	"github.com/U23205221-S/NiriCast/internal/worker"
 )
 
 func TestServerStatusAndControlEndpoints(t *testing.T) {
