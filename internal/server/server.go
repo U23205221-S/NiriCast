@@ -26,7 +26,7 @@ import (
 const (
 	sessionCookieName     = "niricast_session"
 	maxPairFailures       = 5
-	maxGlobalPairFailures = 15
+	maxGlobalPairFailures = 5
 	pairFailWindow        = 30 * time.Second
 	maxConcurrentPeers    = 4
 )
@@ -40,12 +40,12 @@ func GeneratePIN() (string, error) {
 	return fmt.Sprintf("%04d", n.Int64()), nil
 }
 
-func generateSessionToken() string {
+func generateSessionToken() (string, error) {
 	buf := make([]byte, 32)
 	if _, err := rand.Read(buf); err != nil {
-		panic("niricast: crypto/rand failed while generating session token: " + err.Error())
+		return "", fmt.Errorf("generate session token: %w", err)
 	}
-	return hex.EncodeToString(buf)
+	return hex.EncodeToString(buf), nil
 }
 
 // Options configures the HTTP + WebSocket signaling server.
@@ -124,10 +124,14 @@ func New(opts Options) *Server {
 	if opts.FPS != 30 {
 		opts.FPS = 60
 	}
+	tok, err := generateSessionToken()
+	if err != nil {
+		panic("niricast: " + err.Error())
+	}
 	s := &Server{
 		opts:            opts,
 		pairingPIN:      strings.TrimSpace(opts.PairingPIN),
-		sessionToken:    generateSessionToken(),
+		sessionToken:    tok,
 		pairFailures:    make(map[string]*failBucket),
 		castTarget:      "monitor",
 		peers:           make(map[string]*WSConn),
@@ -394,10 +398,15 @@ func (s *Server) handlePair(w http.ResponseWriter, r *http.Request) {
 			bucket.count++
 		}
 		s.globalPairFailures++
+		var detached map[string]*WSConn
+		var wrk *worker.Supervisor
 		if s.globalPairFailures >= maxGlobalPairFailures {
-			s.resetPairingLocked()
+			if err := s.resetPairingLocked(false); err == nil {
+				detached, wrk = s.detachAllPeersLocked()
+			}
 		}
 		s.mu.Unlock()
+		closeDetachedPeers(detached, wrk)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusUnauthorized)
 		_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid_pin"})
@@ -822,39 +831,57 @@ func (s *Server) handleTVAudioOnly(w http.ResponseWriter, r *http.Request) {
 	s.handleStatus(w, r)
 }
 
-func (s *Server) disconnectAllPeers() {
-	s.mu.Lock()
+func (s *Server) detachAllPeersLocked() (map[string]*WSConn, *worker.Supervisor) {
 	peers := make(map[string]*WSConn, len(s.peers))
 	for pid, conn := range s.peers {
 		peers[pid] = conn
 	}
 	s.peers = make(map[string]*WSConn)
 	s.pendingOffers = make(map[string]bool)
-	wrk := s.opts.Worker
-	s.mu.Unlock()
+	return peers, s.opts.Worker
+}
 
+func closeDetachedPeers(peers map[string]*WSConn, wrk *worker.Supervisor) {
 	for pid, conn := range peers {
 		if wrk != nil {
 			_ = wrk.Send(worker.Command{Type: "stop_peer", PeerID: pid})
 		}
-		_ = conn.Close()
+		if conn != nil {
+			_ = conn.Close()
+		}
 	}
 }
 
-func (s *Server) resetPairingLocked() {
-	s.pairedIP = ""
-	s.sessionToken = generateSessionToken()
-	s.pairFailures = make(map[string]*failBucket)
-	s.globalPairFailures = 0
+func (s *Server) disconnectAllPeers() {
+	s.mu.Lock()
+	peers, wrk := s.detachAllPeersLocked()
+	s.mu.Unlock()
+	closeDetachedPeers(peers, wrk)
+}
+
+func (s *Server) resetPairingLocked(clearRateLimits bool) error {
+	tok, err := generateSessionToken()
+	if err != nil {
+		return err
+	}
+	nextPIN := s.pairingPIN
 	if s.pairingPIN != "" {
 		prev := s.pairingPIN
 		for i := 0; i < 4; i++ {
-			if next, err := GeneratePIN(); err == nil && next != prev {
-				s.pairingPIN = next
+			if candidate, err := GeneratePIN(); err == nil && candidate != prev {
+				nextPIN = candidate
 				break
 			}
 		}
 	}
+	s.pairedIP = ""
+	s.sessionToken = tok
+	s.pairingPIN = nextPIN
+	s.globalPairFailures = 0
+	if clearRateLimits {
+		s.pairFailures = make(map[string]*failBucket)
+	}
+	return nil
 }
 
 func (s *Server) handleLAN(w http.ResponseWriter, r *http.Request) {
@@ -884,9 +911,14 @@ func (s *Server) handleLAN(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.mu.Lock()
-		s.resetPairingLocked()
+		resetErr := s.resetPairingLocked(true)
+		detached, wrk := s.detachAllPeersLocked()
 		s.mu.Unlock()
-		s.disconnectAllPeers()
+		closeDetachedPeers(detached, wrk)
+		if resetErr != nil {
+			http.Error(w, resetErr.Error(), http.StatusInternalServerError)
+			return
+		}
 	}
 	s.handleStatus(w, r)
 }
@@ -897,9 +929,14 @@ func (s *Server) handleUnpair(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.mu.Lock()
-	s.resetPairingLocked()
+	resetErr := s.resetPairingLocked(true)
+	detached, wrk := s.detachAllPeersLocked()
 	s.mu.Unlock()
-	s.disconnectAllPeers()
+	closeDetachedPeers(detached, wrk)
+	if resetErr != nil {
+		http.Error(w, resetErr.Error(), http.StatusInternalServerError)
+		return
+	}
 	s.handleStatus(w, r)
 }
 

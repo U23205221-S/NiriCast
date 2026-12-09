@@ -68,15 +68,18 @@ func TestQRURLRejectsArbitraryExternalHost(t *testing.T) {
 	}
 }
 
-func TestGlobalPairFailuresRotatePIN(t *testing.T) {
+func TestGlobalPairFailuresRotatePINAndDisconnectPeers(t *testing.T) {
 	srv := New(Options{
 		ViewerHTML: []byte("<html>viewer</html>"),
 		PairingPIN: "4829",
 	})
+	srv.mu.Lock()
+	srv.peers["tv-existing"] = nil
+	srv.mu.Unlock()
 
-	// Distribute 15 wrong PIN attempts across 5 different LAN IPs (3 each, below per-IP cap).
+	// Distribute 5 wrong PIN attempts across 5 different LAN IPs (1 each, below per-IP cap).
 	for i := 0; i < maxGlobalPairFailures; i++ {
-		ip := fmt.Sprintf("192.168.1.%d:50000", 10+(i%5))
+		ip := fmt.Sprintf("192.168.1.%d:50000", 10+i)
 		req := httptest.NewRequest(http.MethodPost, "http://192.168.1.1:3131/api/pair", bytes.NewBufferString(`{"pin":"0000"}`))
 		req.RemoteAddr = ip
 		rec := httptest.NewRecorder()
@@ -84,6 +87,14 @@ func TestGlobalPairFailuresRotatePIN(t *testing.T) {
 		if rec.Code != http.StatusUnauthorized {
 			t.Fatalf("attempt %d status = %d, want 401", i+1, rec.Code)
 		}
+	}
+
+	// Existing peers must have been detached on automatic reset.
+	srv.mu.Lock()
+	remainingPeers := len(srv.peers)
+	srv.mu.Unlock()
+	if remainingPeers != 0 {
+		t.Fatalf("expected 0 peers after automatic pairing reset, got %d", remainingPeers)
 	}
 
 	// Original PIN must no longer work because global cap rotated it.
