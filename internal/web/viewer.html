@@ -36,13 +36,16 @@
   #pin-input:focus-visible { outline: 4px solid var(--accent-shimmer); outline-offset: 3px; }
   #pin-help { font-size: 16px; color: var(--muted); }
   #pin-error { min-height: 1.4em; font-size: 18px; color: var(--danger); }
-  #bar { position: fixed; left: 0; right: 0; bottom: 0; display: flex; flex-wrap: wrap; gap: 14px; justify-content: center; padding: 18px; background: rgba(26, 18, 24, 0.94); border-top: 1px solid var(--border); transition: opacity 0.2s; z-index: 1; }
+  #bar { position: fixed; left: 0; right: 0; bottom: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 14px; justify-content: center; padding: 18px; background: rgba(26, 18, 24, 0.94); border-top: 1px solid var(--border); transition: opacity 0.25s ease-out; z-index: 1; }
   #bar.idle { opacity: 0; pointer-events: none; }
-  button { min-width: 148px; min-height: 54px; padding: 0 20px; font: inherit; font-size: 20px; font-weight: 600; color: var(--fg); background: var(--surface-alt); border: 2px solid var(--border); border-radius: 8px; cursor: pointer; transition: background-color 140ms ease-out, border-color 140ms ease-out; }
+  .bar-divider { width: 1px; height: 32px; background: var(--border); opacity: 0.45; }
+  button { min-width: 136px; min-height: 54px; padding: 0 20px; font: inherit; font-size: 20px; font-weight: 600; color: var(--fg); background: var(--surface-alt); border: 2px solid var(--border); border-radius: 8px; cursor: pointer; transition: background-color 140ms ease-out, border-color 140ms ease-out; }
+  .btn-primary-tv { min-width: 164px; border-color: var(--accent); }
   button:hover { border-color: var(--accent-shimmer); background: var(--selection); }
   button[aria-pressed="true"] { background: var(--selection); border-color: var(--accent); color: var(--accent-shimmer); }
   button:focus-visible { outline: 4px solid var(--accent-shimmer); outline-offset: 3px; }
-  #meta { position: fixed; top: 14px; right: 16px; padding: 6px 12px; border-radius: 8px; background: rgba(18, 13, 17, 0.78); border: 1px solid rgba(138, 111, 126, 0.55); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 15px; color: var(--fg); font-variant-numeric: tabular-nums; z-index: 1; }
+  #meta { position: fixed; top: 14px; right: 16px; padding: 6px 12px; border-radius: 8px; background: rgba(18, 13, 17, 0.78); border: 1px solid rgba(138, 111, 126, 0.55); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 15px; color: var(--fg); font-variant-numeric: tabular-nums; transition: opacity 0.25s ease-out; z-index: 1; }
+  #meta.idle { opacity: 0; pointer-events: none; }
   @media (forced-colors: active) {
     :root { --bg: Canvas; --panel: Canvas; --surface-alt: ButtonFace; --fg: CanvasText; --muted: CanvasText; --border: ButtonText; --accent: Highlight; --accent-shimmer: Highlight; --gold: CanvasText; }
   }
@@ -71,12 +74,14 @@
 <div id="meta" aria-live="polite"></div>
 
 <nav id="bar" aria-label="Stream controls">
+  <button id="btn-audio" class="btn-primary-tv" type="button" aria-pressed="false">Unmute</button>
+  <span class="bar-divider" aria-hidden="true"></span>
   <button id="btn-gaming" type="button" aria-pressed="true">Gaming</button>
   <button id="btn-cinema" type="button" aria-pressed="false">Cinema</button>
   <button id="btn-fps30" type="button" aria-pressed="false">30 fps</button>
   <button id="btn-fps60" type="button" aria-pressed="true">60 fps</button>
-  <button id="btn-audio" type="button" aria-pressed="false">Unmute</button>
-  <button id="btn-full" type="button">Fullscreen</button>
+  <span class="bar-divider" aria-hidden="true"></span>
+  <button id="btn-full" class="btn-primary-tv" type="button">Fullscreen</button>
 </nav>
 
 <script>
@@ -419,9 +424,13 @@
 
   function wake() {
     bar.classList.remove("idle");
+    meta.classList.remove("idle");
     clearTimeout(idleTimer);
     idleTimer = setTimeout(function () {
-      if (!bar.contains(document.activeElement) || status.hidden) { bar.classList.add("idle"); }
+      if (!bar.contains(document.activeElement) || status.hidden) {
+        bar.classList.add("idle");
+        meta.classList.add("idle");
+      }
     }, 5000);
   }
   ["mousemove", "keydown", "click"].forEach(function (n) { document.addEventListener(n, wake); });
