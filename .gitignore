@@ -1,4 +1,6 @@
 /niricast
 __pycache__/
 *.pyc
+odd/
+
 

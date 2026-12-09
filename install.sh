@@ -214,11 +214,53 @@ install_binary() {
   fi
 }
 
+ensure_path() {
+  case ":$PATH:" in
+    *":$BIN_DIR:"*) return 0 ;;
+  esac
+
+  shell_name="$(basename "${SHELL:-}")"
+  rc_file=""
+  export_line="export PATH=\"$BIN_DIR:\$PATH\""
+  marker="# niricast installer"
+
+  case "$shell_name" in
+    zsh) rc_file="$HOME/.zshrc" ;;
+    bash) rc_file="$HOME/.bashrc" ;;
+    fish)
+      fish_conf_dir="${XDG_CONFIG_HOME:-$HOME/.config}/fish/conf.d"
+      fish_conf="$fish_conf_dir/niricast.fish"
+      if [ ! -L "$fish_conf" ] && mkdir -p "$fish_conf_dir" 2>/dev/null; then
+        printf '%s\nfish_add_path "%s"\n' "$marker" "$BIN_DIR" > "$fish_conf"
+        echo "Added $BIN_DIR to $fish_conf"
+        echo "Current terminal: fish_add_path \"$BIN_DIR\""
+        return 0
+      fi
+      ;;
+    *) rc_file="$HOME/.profile" ;;
+  esac
+
+  if [ -n "$rc_file" ] && [ ! -L "$rc_file" ]; then
+    if [ -f "$rc_file" ] && grep -Fq "$BIN_DIR" "$rc_file"; then
+      return 0
+    fi
+    if { printf '\n%s\n%s\n' "$marker" "$export_line" >> "$rc_file"; } 2>/dev/null; then
+      echo "Added $BIN_DIR to $rc_file (open a new terminal to use 'niricast')."
+      echo "Current terminal: $export_line"
+      return 0
+    fi
+  fi
+
+  echo "Note: $BIN_DIR is not in your PATH. Add this line to your shell config:"
+  echo "  $export_line"
+}
+
 if [ "$SKIP_DEPS" = false ]; then
   install_deps
 fi
 
 install_binary
+ensure_path
 
 if [ "$WITH_VKMS" = true ]; then
   sudo modprobe vkms

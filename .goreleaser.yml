@@ -32,6 +32,47 @@ archives:
 checksum:
   name_template: "checksums.txt"
 
+nfpms:
+  - id: niricast
+    package_name: niricast
+    vendor: NiriCast
+    homepage: https://github.com/U23205221-S/NiriCast
+    maintainer: Renzo Sandoval <191320482+U23205221-S@users.noreply.github.com>
+    description: Low-latency Niri (Wayland) screen casting to Smart TV browsers over WebRTC
+    license: MIT
+    formats:
+      - deb
+      - rpm
+    bindir: /usr/bin
+    contents:
+      - src: packaging/niricast.desktop
+        dst: /usr/share/applications/niricast.desktop
+      - src: LICENSE
+        dst: /usr/share/licenses/niricast/LICENSE
+    overrides:
+      deb:
+        recommends:
+          - gstreamer1.0-tools
+          - gstreamer1.0-plugins-base
+          - gstreamer1.0-plugins-good
+          - gstreamer1.0-plugins-bad
+          - gstreamer1.0-pipewire
+          - gstreamer1.0-vaapi
+          - python3-gi
+          - xdg-desktop-portal
+          - pipewire
+      rpm:
+        recommends:
+          - gstreamer1
+          - gstreamer1-plugins-base
+          - gstreamer1-plugins-good
+          - gstreamer1-plugins-bad-free
+          - gstreamer1-plugin-pipewire
+          - gstreamer1-vaapi
+          - python3-gobject
+          - xdg-desktop-portal
+          - pipewire
+
 changelog:
   sort: asc
   filters:

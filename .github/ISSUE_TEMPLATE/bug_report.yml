@@ -1,0 +1,36 @@
+name: Bug report
+description: Report a bug in NiriCast (streaming, audio, Niri IPC, TV viewer, or installer)
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the bug and what you expected to happen.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Run `niricast --open-control`
+        2. Enable ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of `niricast doctor`
+      render: shell
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Distro, GPU (Intel/AMD/NVIDIA), Niri version, and Smart TV model/browser
+      placeholder: "Arch Linux / Intel Iris Xe / Niri 25.02 / Samsung Tizen Browser"
+    validations:
+      required: true
