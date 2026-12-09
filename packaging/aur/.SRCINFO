@@ -1,0 +1,24 @@
+pkgbase = niricast
+	pkgdesc = Low-latency Niri (Wayland) screen casting to Smart TV browsers over WebRTC
+	pkgver = 0.1.1
+	pkgrel = 1
+	url = https://github.com/U23205221-S/NiriCast
+	arch = x86_64
+	arch = aarch64
+	license = MIT
+	makedepends = go
+	depends = gstreamer
+	depends = gst-plugins-base
+	depends = gst-plugins-good
+	depends = gst-plugins-bad
+	depends = gst-plugin-pipewire
+	depends = gst-plugin-va
+	depends = python-gobject
+	depends = xdg-desktop-portal
+	depends = pipewire
+	optdepends = xdg-desktop-portal-gnome: portal picker for niri Dynamic Cast Target
+	optdepends = ufw: optional firewall rule for port 3131/tcp
+	source = niricast-0.1.1.tar.gz::https://github.com/U23205221-S/NiriCast/archive/refs/tags/v0.1.1.tar.gz
+	sha256sums = 814abf8b491a802355950f590a77bf5acd3a01c95890714ea08491f34e6d057c
+
+pkgname = niricast

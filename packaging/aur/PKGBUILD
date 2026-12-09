@@ -23,12 +23,19 @@ optdepends=(
   'ufw: optional firewall rule for port 3131/tcp'
 )
 source=("$pkgname-$pkgver.tar.gz::https://github.com/U23205221-S/NiriCast/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('SKIP')
+sha256sums=('814abf8b491a802355950f590a77bf5acd3a01c95890714ea08491f34e6d057c')
 
 build() {
   cd "NiriCast-$pkgver"
   export CGO_ENABLED=0
-  go build -ldflags="-s -w" -o niricast ./cmd/niricast
+  export GOPATH="$srcdir/go"
+  go build \
+    -trimpath \
+    -mod=readonly \
+    -modcacherw \
+    -ldflags="-s -w" \
+    -o niricast \
+    ./cmd/niricast
 }
 
 package() {
