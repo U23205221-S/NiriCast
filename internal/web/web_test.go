@@ -32,6 +32,7 @@ func TestViewerHTML(t *testing.T) {
 		{"dedicated audio element separate from video", `<audio id="audio"`},
 		{"accumulates video and audio tracks on MediaStream", "addTrack"},
 		{"live WebRTC stats telemetry", "getStats"},
+		{"fullscreen Smart TV GPU compositor anchor", `id="compositor-anchor"`},
 	}
 	for _, tt := range required {
 		t.Run(tt.name, func(t *testing.T) {

@@ -22,7 +22,12 @@
   }
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font-family: system-ui, "Segoe UI", Roboto, Arial, sans-serif; overflow: hidden; }
-  video { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000000; }
+  html:fullscreen, html:-webkit-full-screen, body:fullscreen, body:-webkit-full-screen { background: #000000; }
+  body.idle-cursor { cursor: none; }
+  video { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000000; z-index: 0; transform: translateZ(0); }
+  /* 1x1 imperceptible overlay keeps Smart TV Chromium browsers on the GPU-composited path
+     when #bar and #meta fade out, preventing broken hardware video-underlay promotion in fullscreen. */
+  #compositor-anchor { position: fixed; top: 0; left: 0; width: 1px; height: 1px; background: rgba(0, 0, 0, 0.01); pointer-events: none; z-index: 1; }
   #status, #pin-gate { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 32px; text-align: center; background: radial-gradient(700px 380px at 50% 25%, rgba(240, 149, 200, 0.1), transparent 65%), var(--bg); z-index: 2; }
   #status[hidden], #pin-gate[hidden] { display: none; }
   #status h1, #pin-gate h1 { margin: 0; font-size: 40px; font-weight: 700; letter-spacing: -0.02em; color: var(--fg); }
@@ -36,16 +41,16 @@
   #pin-input:focus-visible { outline: 4px solid var(--accent-shimmer); outline-offset: 3px; }
   #pin-help { font-size: 16px; color: var(--muted); }
   #pin-error { min-height: 1.4em; font-size: 18px; color: var(--danger); }
-  #bar { position: fixed; left: 0; right: 0; bottom: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 14px; justify-content: center; padding: 18px; background: rgba(26, 18, 24, 0.94); border-top: 1px solid var(--border); transition: opacity 0.25s ease-out; z-index: 1; }
-  #bar.idle { opacity: 0; pointer-events: none; }
+  #bar { position: fixed; left: 0; right: 0; bottom: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 14px; justify-content: center; padding: 18px; background: rgba(26, 18, 24, 0.94); border-top: 1px solid var(--border); transition: opacity 0.25s ease-out, visibility 0s linear 0s; z-index: 1; }
+  #bar.idle { opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 0.25s ease-out, visibility 0s linear 0.25s; }
   .bar-divider { width: 1px; height: 32px; background: var(--border); opacity: 0.45; }
   button { min-width: 136px; min-height: 54px; padding: 0 20px; font: inherit; font-size: 20px; font-weight: 600; color: var(--fg); background: var(--surface-alt); border: 2px solid var(--border); border-radius: 8px; cursor: pointer; transition: background-color 140ms ease-out, border-color 140ms ease-out; }
   .btn-primary-tv { min-width: 164px; border-color: var(--accent); }
   button:hover { border-color: var(--accent-shimmer); background: var(--selection); }
   button[aria-pressed="true"] { background: var(--selection); border-color: var(--accent); color: var(--accent-shimmer); }
   button:focus-visible { outline: 4px solid var(--accent-shimmer); outline-offset: 3px; }
-  #meta { position: fixed; top: 14px; right: 16px; padding: 6px 12px; border-radius: 8px; background: rgba(18, 13, 17, 0.78); border: 1px solid rgba(138, 111, 126, 0.55); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 15px; color: var(--fg); font-variant-numeric: tabular-nums; transition: opacity 0.25s ease-out; z-index: 1; }
-  #meta.idle { opacity: 0; pointer-events: none; }
+  #meta { position: fixed; top: 14px; right: 16px; padding: 6px 12px; border-radius: 8px; background: rgba(18, 13, 17, 0.78); border: 1px solid rgba(138, 111, 126, 0.55); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 15px; color: var(--fg); font-variant-numeric: tabular-nums; transition: opacity 0.25s ease-out, visibility 0s linear 0s; z-index: 1; }
+  #meta.idle { opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 0.25s ease-out, visibility 0s linear 0.25s; }
   @media (forced-colors: active) {
     :root { --bg: Canvas; --panel: Canvas; --surface-alt: ButtonFace; --fg: CanvasText; --muted: CanvasText; --border: ButtonText; --accent: Highlight; --accent-shimmer: Highlight; --gold: CanvasText; }
   }
@@ -54,6 +59,7 @@
 <body>
 <video id="video" autoplay playsinline muted></video>
 <audio id="audio" autoplay muted></audio>
+<div id="compositor-anchor" aria-hidden="true"></div>
 
 <section id="status" data-state="connecting" role="status" aria-live="polite">
   <h1 id="status-title">Connecting</h1>
@@ -423,6 +429,7 @@
   video.addEventListener("webkitendfullscreen", resumeIfPaused);
 
   function wake() {
+    document.body.classList.remove("idle-cursor");
     bar.classList.remove("idle");
     meta.classList.remove("idle");
     clearTimeout(idleTimer);
@@ -430,6 +437,9 @@
       if (!bar.contains(document.activeElement) || status.hidden) {
         bar.classList.add("idle");
         meta.classList.add("idle");
+        if (isFull()) {
+          document.body.classList.add("idle-cursor");
+        }
       }
     }, 5000);
   }
