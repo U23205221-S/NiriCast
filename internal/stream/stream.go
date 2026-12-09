@@ -152,6 +152,8 @@ func BuildPipelineSpec(cfg Config) (string, error) {
 	// (such as Niri) advance PipeWire ticks per damage-driven frame using a 1024/48000 quantum,
 	// making GstPipeWireClock run at ~1.28x at 60 fps or stall on static/24 fps scenes.
 	// Combined with pulsesrc provide-clock=false, this ensures the pipeline uses GstSystemClock.
+	// Never set keepalive-time on pipewiresrc: holding the last DMA-BUF buffer starves Niri's
+	// PipeWire stream pool ("no available buffer in pw stream, skipping frame").
 	src := fmt.Sprintf("pipewiresrc name=pwsrc path=%d do-timestamp=true provide-clock=false min-buffers=8", cfg.NodeID)
 	if cfg.PipeWireFD > 0 {
 		src = fmt.Sprintf("pipewiresrc name=pwsrc fd=%d path=%d do-timestamp=true provide-clock=false min-buffers=8", cfg.PipeWireFD, cfg.NodeID)
