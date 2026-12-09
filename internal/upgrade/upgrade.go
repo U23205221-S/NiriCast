@@ -192,10 +192,11 @@ func detectManagedInstall(execPath string) (string, string) {
 	if strings.HasPrefix(cleaned, "/nix/store/") {
 		return "nix", "This binary is managed by Nix (/nix/store). Update via 'nix flake update' or 'nix run github:U23205221-S/NiriCast'."
 	}
-	if strings.HasPrefix(cleaned, "/usr/bin/") || strings.HasPrefix(cleaned, "/usr/local/bin/") {
-		if !isDirWritable(filepath.Dir(cleaned)) {
-			return "package-manager", fmt.Sprintf("Binary at %s is not writable by the current user (likely installed via apt/dnf/pacman). Upgrade with your system package manager or re-run install.sh.", cleaned)
-		}
+	if strings.HasPrefix(cleaned, "/usr/bin/") {
+		return "package-manager", fmt.Sprintf("Binary at %s is in a system package directory (apt/dnf/pacman). Upgrade with your system package manager instead of self-upgrading.", cleaned)
+	}
+	if strings.HasPrefix(cleaned, "/usr/local/bin/") && !isDirWritable(filepath.Dir(cleaned)) {
+		return "package-manager", fmt.Sprintf("Binary at %s is not writable by the current user. Upgrade with your package manager or re-run install.sh.", cleaned)
 	}
 	return "", ""
 }
@@ -407,8 +408,13 @@ func normalizeVersion(v string) string {
 	return v
 }
 
-// compareSemver compares two vX.Y.Z strings, returning -1, 0, or 1.
-// Returns ok=false if either version cannot be parsed as three integers.
+type semver struct {
+	core       [3]int
+	prerelease string
+}
+
+// compareSemver compares two vX.Y.Z[-prerelease][+build] strings according to
+// SemVer 2.0.0 precedence, returning -1, 0, or 1.
 func compareSemver(a, b string) (int, bool) {
 	pa, okA := parseSemver(a)
 	pb, okB := parseSemver(b)
@@ -416,21 +422,69 @@ func compareSemver(a, b string) (int, bool) {
 		return 0, false
 	}
 	for i := 0; i < 3; i++ {
-		if pa[i] < pb[i] {
+		if pa.core[i] < pb.core[i] {
 			return -1, true
 		}
-		if pa[i] > pb[i] {
+		if pa.core[i] > pb.core[i] {
 			return 1, true
 		}
 	}
-	return 0, true
+	return comparePrerelease(pa.prerelease, pb.prerelease), true
 }
 
-func parseSemver(v string) ([3]int, bool) {
-	var out [3]int
+func comparePrerelease(a, b string) int {
+	if a == b {
+		return 0
+	}
+	if a == "" {
+		return 1
+	}
+	if b == "" {
+		return -1
+	}
+	pa := strings.Split(a, ".")
+	pb := strings.Split(b, ".")
+	for i := 0; i < len(pa) && i < len(pb); i++ {
+		if pa[i] == pb[i] {
+			continue
+		}
+		na, errA := strconv.Atoi(pa[i])
+		nb, errB := strconv.Atoi(pb[i])
+		switch {
+		case errA == nil && errB == nil:
+			if na < nb {
+				return -1
+			}
+			return 1
+		case errA == nil:
+			return -1
+		case errB == nil:
+			return 1
+		default:
+			if pa[i] < pb[i] {
+				return -1
+			}
+			return 1
+		}
+	}
+	if len(pa) < len(pb) {
+		return -1
+	}
+	return 1
+}
+
+func parseSemver(v string) (semver, bool) {
+	var out semver
 	v = strings.TrimPrefix(strings.TrimSpace(v), "v")
-	if idx := strings.IndexAny(v, "-+"); idx >= 0 {
+	if idx := strings.IndexByte(v, '+'); idx >= 0 {
 		v = v[:idx]
+	}
+	if idx := strings.IndexByte(v, '-'); idx >= 0 {
+		out.prerelease = v[idx+1:]
+		v = v[:idx]
+		if out.prerelease == "" {
+			return out, false
+		}
 	}
 	parts := strings.Split(v, ".")
 	if len(parts) != 3 {
@@ -441,7 +495,7 @@ func parseSemver(v string) ([3]int, bool) {
 		if err != nil || n < 0 {
 			return out, false
 		}
-		out[i] = n
+		out.core[i] = n
 	}
 	return out, true
 }

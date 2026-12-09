@@ -19,7 +19,8 @@
             gst-plugins-base
             gst-plugins-good
             gst-plugins-bad
-            gst-vaapi
+            gst-plugins-ugly
+            pkgs.libnice
             pkgs.pipewire
           ];
           version = self.shortRev or "dev";
@@ -52,10 +53,10 @@
                   pkgs.wireplumber
                   pkgs.xdg-utils
                 ]} \
-                --prefix GI_TYPELIB_PATH : "${pkgs.lib.makeSearchPath "lib/girepository-1.0" ([
+                --prefix GI_TYPELIB_PATH : "${pkgs.lib.makeSearchPathOutput "out" "lib/girepository-1.0" ([
                   pkgs.gobject-introspection
                 ] ++ gstPlugins)}" \
-                --prefix GST_PLUGIN_SYSTEM_PATH_1_0 : "${pkgs.lib.makeSearchPath "lib/gstreamer-1.0" gstPlugins}"
+                --prefix GST_PLUGIN_SYSTEM_PATH_1_0 : "${pkgs.lib.makeSearchPathOutput "out" "lib/gstreamer-1.0" gstPlugins}"
             '';
 
             meta = with pkgs.lib; {

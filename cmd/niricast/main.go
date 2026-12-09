@@ -214,6 +214,10 @@ func runUpgrade(args []string) {
 	checkOnly := fs.Bool("check", false, "check if a newer release is available without installing")
 	force := fs.Bool("force", false, "reinstall the latest release even if already up to date")
 	_ = fs.Parse(args)
+	if fs.NArg() > 0 {
+		fmt.Fprintf(os.Stderr, "niricast upgrade: unexpected arguments: %v\nUsage: niricast upgrade [--check] [--force]\n", fs.Args())
+		os.Exit(2)
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()

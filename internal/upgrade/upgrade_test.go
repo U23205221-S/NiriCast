@@ -58,7 +58,10 @@ func TestCompareSemver(t *testing.T) {
 		{name: "older minor", a: "v0.2.0", b: "v0.3.0", want: -1, wantOK: true},
 		{name: "equal without v", a: "0.2.0", b: "v0.2.0", want: 0, wantOK: true},
 		{name: "newer patch", a: "v0.2.2", b: "v0.2.1", want: 1, wantOK: true},
-		{name: "prerelease suffix stripped", a: "v1.0.0-rc1", b: "v1.0.0", want: 0, wantOK: true},
+		{name: "prerelease sorts below stable", a: "v1.0.0-rc1", b: "v1.0.0", want: -1, wantOK: true},
+		{name: "stable sorts above prerelease", a: "v1.0.0", b: "v1.0.0-rc1", want: 1, wantOK: true},
+		{name: "numeric prerelease precedence", a: "v1.0.0-rc.2", b: "v1.0.0-rc.10", want: -1, wantOK: true},
+		{name: "build metadata ignored", a: "v1.0.0+build1", b: "v1.0.0+build2", want: 0, wantOK: true},
 		{name: "invalid dev", a: "dev", b: "v0.2.0", want: 0, wantOK: false},
 		{name: "malformed", a: "v1.2", b: "v1.2.0", want: 0, wantOK: false},
 	}
@@ -299,6 +302,35 @@ func TestRunUpgradeFlows(t *testing.T) {
 		}
 		if res.ManagedBy != "nix" || res.Updated {
 			t.Fatalf("expected ManagedBy=nix and Updated=false, got %+v", res)
+		}
+	})
+
+	t.Run("usr bin binary reports package-manager install regardless of permissions", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/repos/owner/repo/releases/latest" {
+				_, _ = w.Write([]byte(`{"tag_name":"v0.3.0"}`))
+				return
+			}
+			t.Errorf("unexpected download for /usr/bin binary: %s", r.URL.Path)
+			http.NotFound(w, r)
+		}))
+		defer srv.Close()
+
+		res, err := Run(context.Background(), Options{
+			CurrentVersion:  "0.2.0",
+			Repo:            "owner/repo",
+			GOOS:            "linux",
+			GOARCH:          "amd64",
+			ExecPath:        "/usr/bin/niricast",
+			APIBaseURL:      srv.URL,
+			DownloadBaseURL: srv.URL,
+			HTTPClient:      srv.Client(),
+		})
+		if err != nil {
+			t.Fatalf("Run failed: %v", err)
+		}
+		if res.ManagedBy != "package-manager" || res.Updated {
+			t.Fatalf("expected ManagedBy=package-manager and Updated=false, got %+v", res)
 		}
 	})
 }

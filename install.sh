@@ -9,6 +9,14 @@ FROM_SOURCE=false
 WITH_VKMS=false
 WITH_UFW=false
 NO_MODIFY_PATH=false
+TMP_DIR=""
+
+cleanup() {
+  if [ -n "$TMP_DIR" ] && [ -d "$TMP_DIR" ]; then
+    rm -rf "$TMP_DIR"
+  fi
+}
+trap cleanup EXIT
 
 if [ -t 1 ] && [ "${TERM:-}" != "dumb" ]; then
   C_RED='\033[0;31m'
@@ -67,7 +75,7 @@ install_deps() {
     info "Detected dnf (Fedora / RHEL family)"
     sudo dnf install -y \
       gstreamer1 gstreamer1-plugins-base gstreamer1-plugins-good \
-      gstreamer1-plugins-bad-free gstreamer1-plugin-pipewire \
+      gstreamer1-plugins-bad-free pipewire-gstreamer \
       gstreamer1-vaapi python3-gobject xdg-desktop-portal \
       xdg-desktop-portal-gnome pipewire
   elif command -v apt-get >/dev/null 2>&1; then
@@ -88,7 +96,7 @@ install_deps() {
     info "Detected xbps-install (Void Linux)"
     sudo xbps-install -Sy \
       gstreamer1 gst-plugins-base1 gst-plugins-good1 gst-plugins-bad1 \
-      gstreamer-vaapi pipewire python3-gobject \
+      pipewire python3-gobject \
       xdg-desktop-portal xdg-desktop-portal-gnome
   else
     warn "Unsupported package manager. Install GStreamer, PipeWire, PyGObject, and xdg-desktop-portal-gnome manually (or use flake.nix on NixOS)."
@@ -180,14 +188,17 @@ configure_path() {
     return 0
   fi
 
-  mkdir -p "$(dirname "$rc_file")"
-  {
+  if mkdir -p "$(dirname "$rc_file")" 2>/dev/null && {
     printf '\n# Added by niricast installer\n'
     printf '%s\n' "$path_line"
-  } >> "$rc_file"
-
-  ok "Added $bin_dir to $rc_file."
-  info "Run '$reload_cmd' or open a new terminal to use 'niricast' directly."
+  } >> "$rc_file" 2>/dev/null; then
+    ok "Added $bin_dir to $rc_file."
+    info "Run '$reload_cmd' or open a new terminal to use 'niricast' directly."
+  else
+    warn "Could not write to $rc_file. Add this line manually:"
+    printf '  %s\n' "$path_line"
+    info "Then run: $reload_cmd"
+  fi
 }
 
 install_binary() {
@@ -214,9 +225,7 @@ install_binary() {
     *) error "Unsupported architecture: $arch"; exit 1 ;;
   esac
 
-  local tmp_dir
-  tmp_dir="$(mktemp -d)"
-  trap 'rm -rf "$tmp_dir"' EXIT
+  TMP_DIR="$(mktemp -d)"
 
   local api_url tag ver archive tar_url checksum_url expected actual
   api_url="https://api.github.com/repos/$REPO/releases/latest"
@@ -231,22 +240,22 @@ install_binary() {
   checksum_url="https://github.com/$REPO/releases/download/$tag/checksums.txt"
 
   info "Downloading $archive ($tag)..."
-  curl -fsSL "$tar_url" -o "$tmp_dir/$archive"
+  curl -fsSL "$tar_url" -o "$TMP_DIR/$archive"
 
   info "Verifying SHA-256 checksum..."
-  if ! curl -fsSL "$checksum_url" -o "$tmp_dir/checksums.txt"; then
+  if ! curl -fsSL "$checksum_url" -o "$TMP_DIR/checksums.txt"; then
     error "Failed to download checksums.txt from $checksum_url; aborting."
     exit 1
   fi
-  expected="$(awk -v f="$archive" '$2 == f || $2 == ("*" f) { print $1; exit }' "$tmp_dir/checksums.txt")"
+  expected="$(awk -v f="$archive" '$2 == f || $2 == ("*" f) { print $1; exit }' "$TMP_DIR/checksums.txt")"
   if [ -z "$expected" ]; then
     error "Checksum entry for $archive not found in checksums.txt; aborting."
     exit 1
   fi
   if command -v sha256sum >/dev/null 2>&1; then
-    actual="$(sha256sum "$tmp_dir/$archive" | awk '{print $1}')"
+    actual="$(sha256sum "$TMP_DIR/$archive" | awk '{print $1}')"
   elif command -v shasum >/dev/null 2>&1; then
-    actual="$(shasum -a 256 "$tmp_dir/$archive" | awk '{print $1}')"
+    actual="$(shasum -a 256 "$TMP_DIR/$archive" | awk '{print $1}')"
   else
     error "Neither sha256sum nor shasum is available to verify $archive."
     exit 1
@@ -257,10 +266,10 @@ install_binary() {
   fi
   ok "SHA-256 verified."
 
-  tar -xzf "$tmp_dir/$archive" -C "$tmp_dir"
-  install -m 755 "$tmp_dir/niricast" "$BIN_DIR/niricast"
-  if [ -f "$tmp_dir/packaging/niricast.desktop" ]; then
-    install_desktop_entry "$tmp_dir/packaging/niricast.desktop"
+  tar -xzf "$TMP_DIR/$archive" -C "$TMP_DIR"
+  install -m 755 "$TMP_DIR/niricast" "$BIN_DIR/niricast"
+  if [ -f "$TMP_DIR/packaging/niricast.desktop" ]; then
+    install_desktop_entry "$TMP_DIR/packaging/niricast.desktop"
   fi
 }
 

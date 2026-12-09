@@ -69,7 +69,7 @@ nfpms:
           - gstreamer1-plugins-base
           - gstreamer1-plugins-good
           - gstreamer1-plugins-bad-free
-          - gstreamer1-plugin-pipewire
+          - pipewire-gstreamer
           - python3-gobject
           - xdg-desktop-portal
           - xdg-desktop-portal-gnome
