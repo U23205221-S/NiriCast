@@ -29,6 +29,8 @@ const (
 	maxGlobalPairFailures = 5
 	pairFailWindow        = 30 * time.Second
 	maxConcurrentPeers    = 4
+	defaultWSPingInterval = 15 * time.Second
+	defaultWSPongTimeout  = 35 * time.Second
 )
 
 // GeneratePIN returns a cryptographically random 4-digit pairing PIN.
@@ -56,6 +58,8 @@ type Options struct {
 	Encoder         stream.EncoderType
 	Profile         stream.Profile
 	FPS             int
+	BitrateKbps     int
+	MaxHeight       int
 	PairingPIN      string
 	LAN             LANController
 	Audio           *audio.Controller
@@ -63,6 +67,8 @@ type Options struct {
 	Worker          *worker.Supervisor
 	OnProfileChange func(stream.Profile) error
 	OnFPSChange     func(int) error
+	WSPingInterval  time.Duration
+	WSPongTimeout   time.Duration
 }
 
 // StatusResponse is returned by GET /api/status.
@@ -71,6 +77,8 @@ type StatusResponse struct {
 	Profile        string   `json:"profile"`
 	FPS            int      `json:"fps"`
 	BitrateKbps    int      `json:"bitrate_kbps"`
+	CustomBitrate  int      `json:"custom_bitrate_kbps"`
+	MaxHeight      int      `json:"max_height"`
 	PortalReady    bool     `json:"portal_ready"`
 	NodeID         uint32   `json:"node_id,omitempty"`
 	ConnectedPeers int      `json:"connected_peers"`
@@ -196,6 +204,8 @@ func (s *Server) registerViewerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/status", s.requireAllowedOriginIP(s.requirePaired(s.handleStatus)))
 	mux.HandleFunc("/api/profile", s.requireAllowedOriginIP(s.requireSameOrigin(s.requirePaired(s.handleProfile))))
 	mux.HandleFunc("/api/fps", s.requireAllowedOriginIP(s.requireSameOrigin(s.requirePaired(s.handleFPS))))
+	mux.HandleFunc("/api/bitrate", s.requireAllowedOriginIP(s.requireSameOrigin(s.requirePaired(s.handleBitrate))))
+	mux.HandleFunc("/api/resolution", s.requireAllowedOriginIP(s.requireSameOrigin(s.requirePaired(s.handleResolution))))
 }
 
 func (s *Server) requireAllowedOriginIP(next http.HandlerFunc) http.HandlerFunc {
@@ -456,6 +466,8 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	profile := s.opts.Profile
 	encoder := s.opts.Encoder
 	fps := s.opts.FPS
+	bitrateKbps := s.opts.BitrateKbps
+	maxHeight := s.opts.MaxHeight
 	ready := s.portalReady
 	nodeID := s.nodeID
 	peerCount := len(s.peers)
@@ -469,12 +481,14 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	lanAvailable := lanCtrl != nil
 	lanOpen := lanAvailable && lanCtrl.IsOpen()
 	tvAudioOnly := s.opts.Audio != nil && s.opts.Audio.Enabled()
-	cfg := stream.Config{Profile: profile, FPS: fps}
+	cfg := stream.Config{Profile: profile, FPS: fps, BitrateKbps: bitrateKbps, MaxHeight: maxHeight}
 	resp := StatusResponse{
 		Encoder:        string(encoder),
 		Profile:        string(profile),
 		FPS:            cfg.EffectiveFPS(),
 		BitrateKbps:    cfg.EffectiveBitrateKbps(),
+		CustomBitrate:  bitrateKbps,
+		MaxHeight:      cfg.EffectiveMaxHeight(),
 		PortalReady:    ready,
 		NodeID:         nodeID,
 		ConnectedPeers: peerCount,
@@ -518,11 +532,15 @@ func (s *Server) handleProfile(w http.ResponseWriter, r *http.Request) {
 
 	s.mu.Lock()
 	s.opts.Profile = next
-	if s.opts.Worker != nil {
-		s.opts.Worker.SetProfile(next)
-	}
+	s.opts.BitrateKbps = 0
+	wrk := s.opts.Worker
 	cb := s.onProfileChange
 	s.mu.Unlock()
+
+	if wrk != nil {
+		wrk.SetProfile(next)
+		wrk.SetBitrate(0)
+	}
 
 	if cb != nil {
 		if err := cb(next); err != nil {
@@ -567,6 +585,63 @@ func (s *Server) handleFPS(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	s.renegotiatePeers()
+	s.handleStatus(w, r)
+}
+
+func (s *Server) handleBitrate(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		BitrateKbps int `json:"bitrate_kbps"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1024)).Decode(&req); err != nil {
+		http.Error(w, "invalid json", http.StatusBadRequest)
+		return
+	}
+	if req.BitrateKbps != 0 && (req.BitrateKbps < 2000 || req.BitrateKbps > 30000) {
+		http.Error(w, "unsupported bitrate_kbps (use 0 for auto, or 2000..30000)", http.StatusBadRequest)
+		return
+	}
+
+	s.mu.Lock()
+	s.opts.BitrateKbps = req.BitrateKbps
+	wrk := s.opts.Worker
+	s.mu.Unlock()
+
+	if wrk != nil {
+		wrk.SetBitrate(req.BitrateKbps)
+	}
+	s.handleStatus(w, r)
+}
+
+func (s *Server) handleResolution(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		MaxHeight int `json:"max_height"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1024)).Decode(&req); err != nil {
+		http.Error(w, "invalid json", http.StatusBadRequest)
+		return
+	}
+	if req.MaxHeight != 0 && req.MaxHeight != 720 && req.MaxHeight != 1080 {
+		http.Error(w, "unsupported max_height (use 0, 720, or 1080)", http.StatusBadRequest)
+		return
+	}
+
+	s.mu.Lock()
+	s.opts.MaxHeight = req.MaxHeight
+	wrk := s.opts.Worker
+	s.mu.Unlock()
+
+	if wrk != nil {
+		wrk.SetMaxHeight(req.MaxHeight)
+	}
 	s.renegotiatePeers()
 	s.handleStatus(w, r)
 }
@@ -1057,9 +1132,20 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	}
 	s.peers[peerID] = ws
 	wrk := s.opts.Worker
+	pingInterval := s.opts.WSPingInterval
+	pongTimeout := s.opts.WSPongTimeout
 	s.mu.Unlock()
 
+	if pingInterval <= 0 {
+		pingInterval = defaultWSPingInterval
+	}
+	if pongTimeout <= 0 {
+		pongTimeout = defaultWSPongTimeout
+	}
+
+	done := make(chan struct{})
 	defer func() {
+		close(done)
 		s.mu.Lock()
 		delete(s.peers, peerID)
 		delete(s.pendingOffers, peerID)
@@ -1070,11 +1156,33 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 		_ = ws.Close()
 	}()
 
+	_ = ws.SetReadDeadline(time.Now().Add(pongTimeout))
+	ws.SetPongHandler(func() {
+		_ = ws.SetReadDeadline(time.Now().Add(pongTimeout))
+	})
+
+	go func() {
+		ticker := time.NewTicker(pingInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-ticker.C:
+				if err := ws.WritePing(nil); err != nil {
+					_ = ws.Close()
+					return
+				}
+			}
+		}
+	}()
+
 	for {
 		raw, err := ws.ReadText()
 		if err != nil {
 			return
 		}
+		_ = ws.SetReadDeadline(time.Now().Add(pongTimeout))
 		var incoming struct {
 			Type          string `json:"type"`
 			SDP           string `json:"sdp"`

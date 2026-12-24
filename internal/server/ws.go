@@ -11,18 +11,48 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 )
 
 const (
 	wsGUID          = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 	maxWSFrameBytes = 256 * 1024
+	wsWriteTimeout  = 5 * time.Second
 )
 
 // WSConn is a minimal RFC 6455 WebSocket connection over the Go standard library.
 type WSConn struct {
-	conn net.Conn
-	rw   *bufio.ReadWriter
-	wmu  sync.Mutex
+	conn        net.Conn
+	rw          *bufio.ReadWriter
+	wmu         sync.Mutex
+	pmu         sync.Mutex
+	pongHandler func()
+}
+
+// SetPongHandler registers a callback invoked when a Pong (or Ping) control frame is received.
+func (c *WSConn) SetPongHandler(fn func()) {
+	c.pmu.Lock()
+	c.pongHandler = fn
+	c.pmu.Unlock()
+}
+
+// SetReadDeadline sets the read deadline on the underlying network connection.
+func (c *WSConn) SetReadDeadline(t time.Time) error {
+	return c.conn.SetReadDeadline(t)
+}
+
+// WritePing sends a WebSocket Ping control frame.
+func (c *WSConn) WritePing(payload []byte) error {
+	return c.writeFrame(0x9, payload)
+}
+
+func (c *WSConn) invokePongHandler() {
+	c.pmu.Lock()
+	fn := c.pongHandler
+	c.pmu.Unlock()
+	if fn != nil {
+		fn()
+	}
 }
 
 // UpgradeWS upgrades an HTTP request to an RFC 6455 WebSocket connection.
@@ -121,7 +151,10 @@ func (c *WSConn) ReadText() ([]byte, error) {
 		case 0x8: // Close
 			return nil, io.EOF
 		case 0x9: // Ping -> reply Pong
+			c.invokePongHandler()
 			_ = c.writeFrame(0xA, payload)
+		case 0xA: // Pong
+			c.invokePongHandler()
 		}
 	}
 }
@@ -135,6 +168,7 @@ func (c *WSConn) writeFrame(opcode byte, payload []byte) error {
 	c.wmu.Lock()
 	defer c.wmu.Unlock()
 
+	_ = c.conn.SetWriteDeadline(time.Now().Add(wsWriteTimeout))
 	var hdr []byte
 	hdr = append(hdr, 0x80|opcode)
 	n := len(payload)

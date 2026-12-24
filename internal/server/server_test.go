@@ -113,6 +113,60 @@ func TestServerStatusAndControlEndpoints(t *testing.T) {
 		}
 	})
 
+	t.Run("POST /api/bitrate updates bitrate live and validates bounds", func(t *testing.T) {
+		resp, err := http.Post(ts.URL+"/api/bitrate", "application/json", bytes.NewBufferString(`{"bitrate_kbps":6000}`))
+		if err != nil {
+			t.Fatalf("POST /api/bitrate error = %v", err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("status = %d, want 200", resp.StatusCode)
+		}
+		var st server.StatusResponse
+		if err := json.NewDecoder(resp.Body).Decode(&st); err != nil {
+			t.Fatalf("decode error = %v", err)
+		}
+		if st.BitrateKbps != 6000 {
+			t.Fatalf("BitrateKbps = %d, want 6000", st.BitrateKbps)
+		}
+
+		badResp, err := http.Post(ts.URL+"/api/bitrate", "application/json", bytes.NewBufferString(`{"bitrate_kbps":500}`))
+		if err != nil {
+			t.Fatalf("POST /api/bitrate invalid error = %v", err)
+		}
+		defer badResp.Body.Close()
+		if badResp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("invalid bitrate status = %d, want 400", badResp.StatusCode)
+		}
+	})
+
+	t.Run("POST /api/resolution updates max height and validates values", func(t *testing.T) {
+		resp, err := http.Post(ts.URL+"/api/resolution", "application/json", bytes.NewBufferString(`{"max_height":720}`))
+		if err != nil {
+			t.Fatalf("POST /api/resolution error = %v", err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("status = %d, want 200", resp.StatusCode)
+		}
+		var st server.StatusResponse
+		if err := json.NewDecoder(resp.Body).Decode(&st); err != nil {
+			t.Fatalf("decode error = %v", err)
+		}
+		if st.MaxHeight != 720 {
+			t.Fatalf("MaxHeight = %d, want 720", st.MaxHeight)
+		}
+
+		badResp, err := http.Post(ts.URL+"/api/resolution", "application/json", bytes.NewBufferString(`{"max_height":480}`))
+		if err != nil {
+			t.Fatalf("POST /api/resolution invalid error = %v", err)
+		}
+		defer badResp.Body.Close()
+		if badResp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("invalid resolution status = %d, want 400", badResp.StatusCode)
+		}
+	})
+
 	t.Run("POST /api/niri triggers dynamic cast target change", func(t *testing.T) {
 		body := bytes.NewBufferString(`{"target":"window"}`)
 		resp, err := http.Post(ts.URL+"/api/niri", "application/json", body)
