@@ -268,6 +268,17 @@ class WebRTCSession:
     def handle_ice(self, mline_index, candidate):
         self.webrtc.emit("add-ice-candidate", int(mline_index), candidate)
 
+    def update_bitrate(self, bitrate_kbps):
+        if not self.pipeline or not bitrate_kbps or int(bitrate_kbps) <= 0:
+            return
+        venc = self.pipeline.get_by_name("venc")
+        if venc is None:
+            return
+        val = int(bitrate_kbps)
+        venc.set_property("bitrate", val)
+        if venc.find_property("cpb-size") is not None:
+            venc.set_property("cpb-size", max(1000, val // 4))
+
 
 def main():
     token_path = os.environ.get(
@@ -313,6 +324,13 @@ def main():
             peers[peer_id].handle_answer(cmd.get("sdp", ""))
         elif ctype == "ice" and peer_id in peers:
             peers[peer_id].handle_ice(cmd.get("sdpMLineIndex", 0), cmd.get("candidate", ""))
+        elif ctype == "set_bitrate":
+            kbps = cmd.get("bitrate_kbps", 0)
+            for sess in list(peers.values()):
+                try:
+                    sess.update_bitrate(kbps)
+                except Exception:
+                    pass
         elif ctype == "stop_peer" and peer_id in peers:
             peers[peer_id].stop()
             del peers[peer_id]

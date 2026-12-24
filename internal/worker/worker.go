@@ -25,6 +25,7 @@ type Config struct {
 	Encoder      stream.EncoderType
 	FPS          int
 	BitrateKbps  int
+	MaxHeight    int
 	EnableAudio  bool
 	AudioDevice  string
 	TokenFile    string
@@ -37,6 +38,7 @@ type Command struct {
 	PeerID        string `json:"peer_id,omitempty"`
 	PipelineSpec  string `json:"pipeline_spec,omitempty"`
 	FPS           int    `json:"fps,omitempty"`
+	BitrateKbps   int    `json:"bitrate_kbps,omitempty"`
 	SDP           string `json:"sdp,omitempty"`
 	Candidate     string `json:"candidate,omitempty"`
 	SDPMLineIndex int    `json:"sdpMLineIndex,omitempty"`
@@ -107,6 +109,31 @@ func (s *Supervisor) SetFPS(fps int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.cfg.FPS = fps
+}
+
+// SetBitrate updates the target bitrate (0 restores profile/FPS default) and applies it live when running.
+func (s *Supervisor) SetBitrate(kbps int) {
+	s.mu.Lock()
+	s.cfg.BitrateKbps = kbps
+	cfg := s.cfg
+	hasStdin := s.stdin != nil
+	s.mu.Unlock()
+
+	if hasStdin {
+		eff := stream.Config{
+			Profile:     cfg.Profile,
+			FPS:         cfg.FPS,
+			BitrateKbps: cfg.BitrateKbps,
+		}.EffectiveBitrateKbps()
+		_ = s.Send(Command{Type: "set_bitrate", BitrateKbps: eff})
+	}
+}
+
+// SetMaxHeight updates the output height cap (0 = native, 720, or 1080) for new or reconnected offers.
+func (s *Supervisor) SetMaxHeight(maxHeight int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.cfg.MaxHeight = maxHeight
 }
 
 // Profile returns the currently active streaming profile.
@@ -216,6 +243,7 @@ func (s *Supervisor) Send(cmd Command) error {
 			Encoder:     cfg.Encoder,
 			FPS:         cfg.FPS,
 			BitrateKbps: cfg.BitrateKbps,
+			MaxHeight:   cfg.MaxHeight,
 			EnableAudio: cfg.EnableAudio,
 			AudioDevice: audioDevice,
 		}

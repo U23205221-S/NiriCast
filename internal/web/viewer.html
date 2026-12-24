@@ -123,6 +123,10 @@
   var statusBaseMeta = "";
   var prevBytes = 0;
   var prevStatsTs = 0;
+  var prevJbDelay = 0;
+  var prevJbEmitted = 0;
+  var prevDecodeTime = 0;
+  var prevFramesDecoded = 0;
 
   function setState(state, heading, body) {
     status.setAttribute("data-state", state);
@@ -163,6 +167,10 @@
     if (statsTimer) { clearInterval(statsTimer); statsTimer = null; }
     prevBytes = 0;
     prevStatsTs = 0;
+    prevJbDelay = 0;
+    prevJbEmitted = 0;
+    prevDecodeTime = 0;
+    prevFramesDecoded = 0;
   }
 
   function startStats() {
@@ -196,6 +204,27 @@
         if (typeof videoStat.jitter === "number") {
           parts.push("jitter " + Math.round(videoStat.jitter * 1000) + "ms");
         }
+        if (typeof videoStat.jitterBufferDelay === "number" && typeof videoStat.jitterBufferEmittedCount === "number") {
+          var dFrames = videoStat.jitterBufferEmittedCount - prevJbEmitted;
+          var dDelay = videoStat.jitterBufferDelay - prevJbDelay;
+          if (prevJbEmitted > 0 && dFrames > 0 && dDelay >= 0) {
+            parts.push("buf " + Math.round((dDelay / dFrames) * 1000) + "ms");
+          }
+          prevJbDelay = videoStat.jitterBufferDelay;
+          prevJbEmitted = videoStat.jitterBufferEmittedCount;
+        }
+        if (typeof videoStat.totalDecodeTime === "number" && typeof videoStat.framesDecoded === "number") {
+          var decFrames = videoStat.framesDecoded - prevFramesDecoded;
+          var decTime = videoStat.totalDecodeTime - prevDecodeTime;
+          if (prevFramesDecoded > 0 && decFrames > 0 && decTime >= 0) {
+            parts.push("dec " + ((decTime / decFrames) * 1000).toFixed(1) + "ms");
+          }
+          prevDecodeTime = videoStat.totalDecodeTime;
+          prevFramesDecoded = videoStat.framesDecoded;
+        }
+        if (typeof videoStat.framesDropped === "number" && videoStat.framesDropped > 0) {
+          parts.push("drop " + videoStat.framesDropped);
+        }
         if (audioBytes > 0) {
           parts.push(audioEl.muted ? "audio muted" : "audio ok");
         }
@@ -222,15 +251,25 @@
   }
 
   function targetPlayoutDelay() {
-    return currentProfile === "cinema" ? 0.06 : 0;
+    return currentProfile === "cinema" ? 0.02 : 0;
+  }
+
+  function applyReceiverLatency(receiver) {
+    if (!receiver) { return; }
+    var delaySec = targetPlayoutDelay();
+    if ("playoutDelayHint" in receiver) {
+      receiver.playoutDelayHint = delaySec;
+    }
+    if ("jitterBufferTarget" in receiver) {
+      receiver.jitterBufferTarget = Math.round(delaySec * 1000);
+    }
   }
 
   function applyPlayoutDelayToPeer() {
     if (!pc || !pc.getReceivers) { return; }
-    var delay = targetPlayoutDelay();
     pc.getReceivers().forEach(function (receiver) {
-      if (receiver && receiver.track && receiver.track.kind === "video" && "playoutDelayHint" in receiver) {
-        receiver.playoutDelayHint = delay;
+      if (receiver && receiver.track && receiver.track.kind === "video") {
+        applyReceiverLatency(receiver);
       }
     });
   }
@@ -257,9 +296,7 @@
         }
         return;
       }
-      if (ev.receiver && "playoutDelayHint" in ev.receiver) {
-        ev.receiver.playoutDelayHint = targetPlayoutDelay();
-      }
+      applyReceiverLatency(ev.receiver);
       videoStream.addTrack(ev.track);
       if (video.srcObject !== videoStream) {
         video.srcObject = videoStream;
