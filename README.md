@@ -1,18 +1,28 @@
+<a id="top"></a>
+
 <div align="center">
 
 <img width="100%" src="docs/assets/banner.png" alt="NiriCast — Wayland · WebRTC · Smart TV" />
 
-<br/><br/>
+<h1>NiriCast™</h1>
 
 <p><strong>Low-latency Niri (Wayland) screen casting to any Smart TV browser over WebRTC.</strong></p>
 
-<p>No TV apps. No developer mode. DMA-BUF zero-copy H.264, TV-only audio routing, and an extended virtual monitor over your local network.</p>
+<p>No TV apps. No developer mode. Hardware H.264, live bitrate and resolution tuning, TV-only audio routing, and an extended virtual monitor over your local network.</p>
 
 <p>
   <a href="https://github.com/U23205221-S/NiriCast/releases/latest"><img src="https://img.shields.io/github/v/release/U23205221-S/NiriCast?style=for-the-badge&labelColor=1A1218&color=F095C8" alt="Release"></a>
   <a href="https://github.com/U23205221-S/NiriCast/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/U23205221-S/NiriCast/ci.yml?style=for-the-badge&label=CI&labelColor=1A1218&color=B4E7C7" alt="CI"></a>
   <img src="https://img.shields.io/badge/Linux%20%C2%B7%20Wayland%20%C2%B7%20Niri-D7A0B8?style=for-the-badge&labelColor=1A1218" alt="Linux Wayland Niri">
   <a href="LICENSE"><img src="https://img.shields.io/badge/MIT-E0C27A?style=for-the-badge&label=License&labelColor=1A1218" alt="License: MIT"></a>
+</p>
+
+<p>
+  <a href="#get-started"><strong>Quickstart</strong></a> &bull;
+  <a href="#features"><strong>Features</strong></a> &bull;
+  <a href="#profiles"><strong>Profiles</strong></a> &bull;
+  <a href="CONTRIBUTING.md"><strong>Contributing</strong></a> &bull;
+  <a href="https://github.com/U23205221-S/NiriCast/releases"><strong>Releases</strong></a>
 </p>
 
 <br/>
@@ -65,11 +75,12 @@ niricast --open-control  # start the daemon and open http://127.0.0.1:3131/contr
 
 | Capability | What it does |
 |------------|--------------|
-| **Hardware DMA-BUF Video** | Auto-selects `vah264enc` (Intel/AMD VA-API zero-copy), falling back to `nvh264enc` (NVIDIA) or `x264enc`. Injects SDP `b=AS:` so TV browsers do not throttle bitrate. |
-| **Laptop Control Panel (`/control`)** | Pick any Niri window or monitor dynamically (`niri msg -j`), toggle Extended TV Display, switch Gaming/Cinema and 30/60 fps live, and scan the pairing QR code. |
+| **Hardware DMA-BUF Video** | Auto-selects `vah264enc` (Intel/AMD VA-API), falling back to `nvh264enc` (NVIDIA) or `x264enc`. Supports live bitrate tuning (`POST /api/bitrate`) without reconnecting WebRTC, optional aspect-preserving `1080p`/`720p` scaling (`POST /api/resolution`), and SDP `b=AS:` injection so TV browsers do not throttle bitrate. |
+| **Laptop Control Panel (`/control`)** | Single-screen 1080p control panel with bilingual (`EN`/`ES`) UI, quick-start guide, `?` contextual tooltips, dynamic Niri window/monitor switching, Extended TV toggle, live bitrate/resolution controls, and pairing QR code. |
+| **Smart TV Viewer (`/`)** | Fullscreen-safe WebRTC player with `playoutDelayHint` + `jitterBufferTarget`, live HUD telemetry (`rx-fps`, `Mbps`, `jitter`, `buf ms`, `dec ms`, `drop`), and numeric TV keypad PIN pairing. |
 | **Extended TV Display (`Virtual-1`)** | Uses Linux `vkms` to turn your Smart TV into a real second monitor with one-click **Extended TV On/Off** and per-window **To TV / To Laptop** controls. |
 | **TV Audio Only** | Sends system audio exclusively to the TV while muting laptop speakers (supports PipeWire null-sinks and upstream DSP sinks like EasyEffects, restoring your previous audio state on exit). |
-| **Zero-Config LAN Security** | Keeps the LAN port **closed by default** until opened from `/control` (or `--open-lan`), pins the session to the paired Smart TV's IP (`403` for other LAN devices), protects `/control` and Niri APIs with loopback + anti-DNS-rebinding `Host` checks, rotates the 4-digit PIN (`HttpOnly; SameSite=Strict`) and disconnects peers after 5 failed attempts, caps concurrent WebSockets, and streams media over DTLS-SRTP. |
+| **Zero-Config LAN Security** | Keeps the LAN port **closed by default** until opened from `/control` (or `--open-lan`), pins the session to the paired Smart TV's IP (`403` for other LAN devices), protects `/control` and Niri APIs with loopback + anti-DNS-rebinding `Host` checks, rotates the 4-digit PIN (`HttpOnly; SameSite=Strict`) and disconnects peers after 5 failed attempts, caps concurrent WebSockets, enforces Ping/Pong keepalive to reclaim idle pipelines, and streams media over DTLS-SRTP. |
 | **Supervised Media Worker** | Runs the Wayland Portal + GStreamer WebRTC pipeline in an isolated child process; a driver or GStreamer fault restarts the worker without crashing the server. |
 
 ---
@@ -78,10 +89,10 @@ niricast --open-control  # start the daemon and open http://127.0.0.1:3131/contr
 
 | Profile | Best for | Encoding & buffering |
 |---------|----------|----------------------|
-| `gaming` | Lowest latency (60 fps or 30 fps) | H.264 constrained-baseline, `b-frames=0`, `ref-frames=1`, 12 Mbps @ 60 fps (8 Mbps @ 30 fps), `0 ms` jitter buffer |
-| `cinema` | Movies, series & system audio | H.264 main profile, `ref-frames=1`, 16 Mbps @ 60 fps (10 Mbps @ 30 fps), `40–60 ms` jitter smoothing, 48 kHz stereo Opus audio synced to `GstSystemClock` |
+| `gaming` | Lowest latency (60 fps or 30 fps) | H.264 `constrained-baseline`, `b-frames=0`, `ref-frames=1`, `key-int-max=180`, tight `cpb-size` (`bitrate/4`), 12 Mbps @ 60 fps (8 Mbps @ 30 fps), `0 ms` receiver jitter target |
+| `cinema` | Higher detail & system audio | H.264 `constrained-baseline` (avoids Smart TV hardware DPB lag), `b-frames=0`, `ref-frames=1`, `max-qp=28`, `key-int-max=180`, 16 Mbps @ 60 fps (10 Mbps @ 30 fps), `20 ms` receiver jitter target, 48 kHz stereo Opus audio synced to `GstSystemClock` |
 
-Switch profiles or frame rate anytime from `/control`, the Smart TV viewer bar, or CLI flags; active TVs renegotiate automatically.
+Switch profiles or frame rate anytime from `/control` or CLI flags (`--profile`, `--fps`, `--bitrate`), cap resolution (`Auto`, `1080p`, `720p`) from `/control`, and adjust **Bitrate (Live)** (`Auto`, `6M`, `10M`, `16M`) without interrupting playback.
 
 ---
 
@@ -114,7 +125,7 @@ Subcommands:
 | **TV cannot reach `http://<ip>:3131`** | Allow TCP port `3131` in your firewall (e.g. `sudo ufw allow 3131/tcp`) and verify both devices are on the same LAN/Wi-Fi. |
 | **Extended TV (`Virtual-1`) unavailable** | Load `vkms`: `sudo modprobe vkms` (persist with `echo vkms \| sudo tee /etc/modules-load.d/vkms.conf`). |
 | **Dynamic window/monitor switching does not change stream** | Run `niricast --reset-portal` (or click **Re-pick Portal Source** in `/control`) and select **`niri Dynamic Cast Target`**. |
-| **High latency or frame drops on TV** | Use 5 GHz Wi-Fi close to the router; for 30 Hz TV panels or 4K streams, switch to `30 fps` in `/control`. |
+| **High latency or frame drops on TV** | Switch to `gaming` or lower **Bitrate (Live)** to `10M`/`6M` in `/control`, enable **Game Mode** on the TV, use 5 GHz Wi-Fi, or cap **Max Resolution** to `1080p`/`720p` (inspect `buf ms`, `dec ms`, and `drop` in the TV HUD). |
 | **Missing GStreamer/portal dependencies** | Run `niricast doctor` to see exact missing packages for Arch, Fedora, or Debian/Ubuntu. |
 
 ---
@@ -127,7 +138,7 @@ Real measurements captured on a live Niri + PipeWire + Intel VA-API session stre
 |------|--------|-------|
 | **Audio clock sync (TV Audio Only)** | `pipewiresrc` exported Niri's `1024/48000` video clock (`~1.28x` at 60 fps) → `8` `+100 ms` PTS jumps and `9` Opus `DISCONT`s in 2.5 s (choppy audio + chirps) | `provide-clock=false` on both `pipewiresrc` and `pulsesrc` (`GstSystemClock`) → **`248/248` RTP audio packets at exact `20.0 ms`, `0` mid-stream `DISCONT`s** |
 | **DMA-BUF capture** | Rigid framerate caps & compressed CCS modifiers caused PipeWire negotiation/GL upload failures | Explicit non-compressed `XR24` DMA-BUF modifiers + pre-queue `glupload → glcolorconvert → gldownload` → zero-copy VA-API encoding without pool exhaustion |
-| **Cinema & Gaming tuning** | 25 Mbps CBR + `ref-frames=3` + 200 ms default `pulsesrc` mic capture | `ref-frames=1`, bounded `cpb-size`, decoupled RTP queues, `16 Mbps` Cinema / `12 Mbps` Gaming (60 fps) and `10 Mbps` / `8 Mbps` (30 fps) |
+| **Cinema & Gaming tuning** | H.264 `main` profile + 25 Mbps CBR + `ref-frames=3` + `key-int-max=30` caused Smart TV DPB reordering (~1 s lag) and twice-per-second IDR Wi-Fi bursts | `constrained-baseline` for both profiles, `ref-frames=1`, `cpb-size=bitrate/4`, `key-int-max=180` (RTCP PLI handles recovery), `playoutDelayHint` + `jitterBufferTarget`, and live bitrate scaling |
 
 ---
 
@@ -151,6 +162,16 @@ Real measurements captured on a live Niri + PipeWire + Intel VA-API session stre
 | `internal/doctor` | Read-only environment and dependency diagnostics |
 | `internal/web` | Embedded single-file Smart TV viewer (`viewer.html`) and Laptop Control Panel (`control.html`) |
 
+## Contributing & Community
+
+Contributions are welcome. Read **[CONTRIBUTING.md](CONTRIBUTING.md)** for the issue-first workflow, development setup, Conventional Commits rules, 400-line PR review budget, and AI-assisted contribution guidelines.
+
 ## License
 
-MIT — see [LICENSE](LICENSE).
+<a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-F095C8?style=for-the-badge&labelColor=1A1218" alt="License: MIT"></a>
+
+Source code is licensed under the [MIT License](LICENSE).
+
+> **Trademark notice:** The NiriCast™ name and logo are trademarks of Renzo Sandoval. The symbol appears on the first prominent mention in this document, and this notice covers the rest. The MIT License applies to the code; it does not permit implying endorsement or official affiliation. See [TRADEMARKS.md](TRADEMARKS.md).
+
+<div align="right"><a href="#top">Back to top</a></div>

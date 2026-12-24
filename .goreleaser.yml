@@ -17,20 +17,25 @@ builds:
     goarch:
       - amd64
       - arm64
+    flags:
+      - -trimpath
     ldflags:
       - -s -w -X main.version={{ .Version }}
 
 archives:
   - id: niricast
-    format: tar.gz
+    formats:
+      - tar.gz
     name_template: "niricast_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
     files:
       - README.md
       - LICENSE
+      - TRADEMARKS.md
       - packaging/niricast.desktop
 
 checksum:
   name_template: "checksums.txt"
+  algorithm: sha256
 
 nfpms:
   - id: niricast
@@ -49,6 +54,8 @@ nfpms:
         dst: /usr/share/applications/niricast.desktop
       - src: LICENSE
         dst: /usr/share/licenses/niricast/LICENSE
+      - src: TRADEMARKS.md
+        dst: /usr/share/licenses/niricast/TRADEMARKS.md
     overrides:
       deb:
         dependencies:
@@ -83,3 +90,4 @@ changelog:
     exclude:
       - "^docs:"
       - "^test:"
+      - "^ci:"
