@@ -1,6 +1,6 @@
 # Maintainer: Renzo Sandoval <191320482+U23205221-S@users.noreply.github.com>
 pkgname=niricast
-pkgver=0.3.0
+pkgver=0.4.0
 pkgrel=1
 pkgdesc="Low-latency Niri (Wayland) screen casting to Smart TV browsers over WebRTC"
 arch=('x86_64' 'aarch64')
@@ -23,7 +23,7 @@ optdepends=(
   'ufw: optional firewall rule for port 3131/tcp'
 )
 source=("$pkgname-$pkgver.tar.gz::https://github.com/U23205221-S/NiriCast/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('449d4ce8ba0e56912aadd36a17ceb15a31a258118def31c591fc48c15ebfa9a1')
+sha256sums=('3f7361a2b585bc28420a1e303ddc832d6bfe430b4add2d3a2681b3b696fcc7e3')
 
 build() {
   cd "NiriCast-$pkgver"
@@ -43,4 +43,5 @@ package() {
   install -Dm755 niricast "$pkgdir/usr/bin/niricast"
   install -Dm644 packaging/niricast.desktop "$pkgdir/usr/share/applications/niricast.desktop"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 TRADEMARKS.md "$pkgdir/usr/share/licenses/$pkgname/TRADEMARKS.md"
 }
