@@ -22,7 +22,7 @@ type Profile string
 const (
 	// ProfileGaming targets 60fps with zero B-frames, constrained-baseline H.264, and immediate RTP playout.
 	ProfileGaming Profile = "gaming"
-	// ProfileCinema targets up to 4K resolution, high bitrate Main profile H.264, and optional PipeWire audio.
+	// ProfileCinema targets higher bitrate and tighter quantization while keeping constrained-baseline H.264 for low Smart TV decoder latency.
 	ProfileCinema Profile = "cinema"
 )
 
@@ -41,6 +41,7 @@ type Config struct {
 	Encoder     EncoderType
 	FPS         int
 	BitrateKbps int
+	MaxHeight   int
 	EnableAudio bool
 	AudioDevice string
 }
@@ -115,6 +116,14 @@ func (c Config) EffectiveFPS() int {
 	return 60
 }
 
+// EffectiveMaxHeight returns 720 or 1080 when output downscaling is requested, or 0 for native resolution.
+func (c Config) EffectiveMaxHeight() int {
+	if c.MaxHeight == 720 || c.MaxHeight == 1080 {
+		return c.MaxHeight
+	}
+	return 0
+}
+
 // EffectiveBitrateKbps returns the configured bitrate or the profile/FPS default.
 func (c Config) EffectiveBitrateKbps() int {
 	if c.BitrateKbps > 0 {
@@ -159,10 +168,9 @@ func BuildPipelineSpec(cfg Config) (string, error) {
 		src = fmt.Sprintf("pipewiresrc name=pwsrc fd=%d path=%d do-timestamp=true provide-clock=false min-buffers=8", cfg.PipeWireFD, cfg.NodeID)
 	}
 
-	h264Profile := "constrained-baseline"
-	if profile == ProfileCinema {
-		h264Profile = "main"
-	}
+	// Always use constrained-baseline: Smart TV hardware decoders often allocate a multi-frame
+	// DPB reordering buffer for Main profile even with b-frames=0, adding 500-1000ms of lag.
+	const h264Profile = "constrained-baseline"
 
 	// Niri only offers BGRx as DMA-BUF. Chain verified against a live Niri session on Intel:
 	//  - Request format=DMA_DRM with an explicit modifier list. Compressed Intel modifiers
@@ -174,39 +182,59 @@ func BuildPipelineSpec(cfg Config) (string, error) {
 	const postDownloadQueue = "queue leaky=downstream max-size-buffers=1 max-size-bytes=0 max-size-time=0"
 
 	var videoChain string
+	maxHeight := cfg.EffectiveMaxHeight()
+	targetWidth := 0
+	if maxHeight == 1080 {
+		targetWidth = 1920
+	} else if maxHeight == 720 {
+		targetWidth = 1280
+	}
+
+	// Use a 180-frame GOP (3s at 60fps) across all encoders: WebRTC RTCP PLI requests instant
+	// keyframes on loss or new viewers, while avoiding twice-per-second IDR UDP bursts over Wi-Fi.
+	const keyInt = 180
+
 	switch encoder {
 	case EncoderVAAPI:
 		targetUsage := 6
-		keyInt := 30
 		maxQP := 36
 		if profile == ProfileCinema {
-			keyInt = 60
 			maxQP = 28
 		}
-		cpbSize := bitrate / 2
+		cpbSize := bitrate / 4
 		if cpbSize < 1000 {
 			cpbSize = 1000
 		}
+		vaPost := "vapostproc ! video/x-raw(memory:VAMemory),format=NV12"
+		if maxHeight > 0 {
+			vaPost = fmt.Sprintf("vapostproc add-borders=true ! video/x-raw(memory:VAMemory),format=NV12,width=%d,height=%d", targetWidth, maxHeight)
+		}
 		videoChain = fmt.Sprintf(
-			"%s ! %s ! glupload ! glcolorconvert ! video/x-raw(memory:GLMemory),format=NV12 ! gldownload ! %s ! vapostproc ! video/x-raw(memory:VAMemory),format=NV12 ! vah264enc rate-control=cbr bitrate=%d cpb-size=%d key-int-max=%d b-frames=0 ref-frames=1 num-slices=4 target-usage=%d max-qp=%d",
-			src, dmabufCaps, postDownloadQueue, bitrate, cpbSize, keyInt, targetUsage, maxQP,
+			"%s ! %s ! glupload ! glcolorconvert ! video/x-raw(memory:GLMemory),format=NV12 ! gldownload ! %s ! %s ! vah264enc name=venc rate-control=cbr bitrate=%d cpb-size=%d key-int-max=%d b-frames=0 ref-frames=1 num-slices=4 target-usage=%d max-qp=%d",
+			src, dmabufCaps, postDownloadQueue, vaPost, bitrate, cpbSize, keyInt, targetUsage, maxQP,
 		)
 	case EncoderNVENC:
+		scalePrefix := ""
+		if maxHeight > 0 {
+			scalePrefix = fmt.Sprintf("videoscale add-borders=true ! video/x-raw,width=%d,height=%d ! ", targetWidth, maxHeight)
+		}
 		videoChain = fmt.Sprintf(
-			"%s ! %s ! glupload ! glcolorconvert ! gldownload ! %s ! videoconvert ! nvh264enc rc-mode=cbr bitrate=%d zerolatency=true gop-size=30 bframes=0 preset=low-latency-hq",
-			src, dmabufCaps, postDownloadQueue, bitrate,
+			"%s ! %s ! glupload ! glcolorconvert ! gldownload ! %s ! %svideoconvert ! nvh264enc name=venc rc-mode=cbr bitrate=%d zerolatency=true gop-size=%d bframes=0 preset=low-latency-hq",
+			src, dmabufCaps, postDownloadQueue, scalePrefix, bitrate, keyInt,
 		)
 	default:
+		scalePrefix := ""
+		if maxHeight > 0 {
+			scalePrefix = fmt.Sprintf("videoscale add-borders=true ! video/x-raw,width=%d,height=%d ! ", targetWidth, maxHeight)
+		}
 		videoChain = fmt.Sprintf(
-			"%s ! %s ! glupload ! glcolorconvert ! gldownload ! %s ! videoconvert ! x264enc tune=zerolatency speed-preset=ultrafast bitrate=%d key-int-max=30 bframes=0 sliced-threads=true",
-			src, dmabufCaps, postDownloadQueue, bitrate,
+			"%s ! %s ! glupload ! glcolorconvert ! gldownload ! %s ! %svideoconvert ! x264enc name=venc tune=zerolatency speed-preset=ultrafast bitrate=%d key-int-max=%d bframes=0 sliced-threads=true",
+			src, dmabufCaps, postDownloadQueue, scalePrefix, bitrate, keyInt,
 		)
 	}
 
-	webrtcLatencyMs := 0
-	if profile == ProfileCinema {
-		webrtcLatencyMs = 40
-	}
+	// Send-only WebRTC pipeline: keep sender rtpbin latency at 0ms for both profiles.
+	const webrtcLatencyMs = 0
 
 	// Decouple video/audio RTP threads before webrtcbin without dropping individual RTP packets of a keyframe
 	// (a single 1080p IDR frame splits into 80-150 MTU-1200 RTP buffers; frame dropping already happens pre-encoder).
