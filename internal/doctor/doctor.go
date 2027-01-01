@@ -95,6 +95,56 @@ func FormatReport(results []CheckResult) string {
 	return b.String()
 }
 
+// packages names what each check needs under one package manager.
+// Keep the names in step with install_deps in install.sh.
+type packages struct {
+	binary, install          string
+	python, plugins, encoder string
+}
+
+var packageManagers = []packages{
+	{
+		binary: "pacman", install: "sudo pacman -S",
+		python:  "python-gobject gst-plugins-bad",
+		plugins: "gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-plugin-pipewire",
+		encoder: "gst-plugin-va gst-plugins-ugly",
+	},
+	{
+		binary: "dnf", install: "sudo dnf install",
+		python:  "python3-gobject gstreamer1-plugins-bad-free",
+		plugins: "gstreamer1 gstreamer1-plugins-base gstreamer1-plugins-good gstreamer1-plugins-bad-free pipewire-gstreamer",
+		encoder: "gstreamer1-plugins-bad-free gstreamer1-vaapi",
+	},
+	{
+		binary: "apt-get", install: "sudo apt-get install",
+		python:  "python3-gi gir1.2-gst-plugins-bad-1.0",
+		plugins: "gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-pipewire",
+		encoder: "gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly",
+	},
+	{
+		binary: "zypper", install: "sudo zypper install",
+		python:  "python3-gobject gstreamer-plugins-bad",
+		plugins: "gstreamer gstreamer-plugins-base gstreamer-plugins-good gstreamer-plugins-bad",
+		encoder: "gstreamer-plugins-bad gstreamer-plugins-vaapi",
+	},
+	{
+		binary: "xbps-install", install: "sudo xbps-install -S",
+		python:  "python3-gobject gst-plugins-bad1",
+		plugins: "gstreamer1 gst-plugins-base1 gst-plugins-good1 gst-plugins-bad1",
+		encoder: "gst-plugins-bad1",
+	},
+}
+
+// installHint returns the install command for the first package manager found on this system.
+func installHint(pr Probe, pick func(packages) string) string {
+	for _, pm := range packageManagers {
+		if _, err := pr.LookPath(pm.binary); err == nil {
+			return pm.install + " " + pick(pm)
+		}
+	}
+	return "Install PyGObject, the GStreamer base/good/bad/PipeWire plugins, and an H.264 encoder with your package manager."
+}
+
 func checkNiri(ctx context.Context, pr Probe) CheckResult {
 	if _, err := pr.LookPath("niri"); err != nil {
 		return CheckResult{
@@ -127,7 +177,7 @@ func checkPythonGI(ctx context.Context, pr Probe) CheckResult {
 			Name:    "python3-gobject",
 			Status:  StatusFail,
 			Detail:  err.Error(),
-			FixHint: "sudo pacman -S python-gobject gst-plugins-bad",
+			FixHint: installHint(pr, func(p packages) string { return p.python }),
 		}
 	}
 	return CheckResult{
@@ -138,7 +188,7 @@ func checkPythonGI(ctx context.Context, pr Probe) CheckResult {
 }
 
 func checkGStreamerPlugins(ctx context.Context, pr Probe) CheckResult {
-	required := []string{"pipewiresrc", "webrtcbin", "rtph264pay", "h264parse"}
+	required := []string{"pipewiresrc", "webrtcbin", "rtph264pay", "h264parse", "capssetter"}
 	var missing []string
 	for _, plugin := range required {
 		if _, err := pr.RunCommand(ctx, "gst-inspect-1.0", plugin); err != nil {
@@ -150,13 +200,13 @@ func checkGStreamerPlugins(ctx context.Context, pr Probe) CheckResult {
 			Name:    "gstreamer-plugins",
 			Status:  StatusFail,
 			Detail:  "missing plugins: " + strings.Join(missing, ", "),
-			FixHint: "sudo pacman -S gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-plugin-pipewire",
+			FixHint: installHint(pr, func(p packages) string { return p.plugins }),
 		}
 	}
 	return CheckResult{
 		Name:   "gstreamer-plugins",
 		Status: StatusOK,
-		Detail: "pipewiresrc, webrtcbin, rtph264pay, h264parse available",
+		Detail: strings.Join(required, ", ") + " available",
 	}
 }
 
@@ -174,7 +224,7 @@ func checkEncoder(ctx context.Context, pr Probe) CheckResult {
 		Name:    "h264-encoder",
 		Status:  StatusFail,
 		Detail:  "no H.264 encoder found (vah264enc, nvh264enc, or x264enc)",
-		FixHint: "sudo pacman -S gst-plugin-va gst-plugins-ugly",
+		FixHint: installHint(pr, func(p packages) string { return p.encoder }),
 	}
 }
 

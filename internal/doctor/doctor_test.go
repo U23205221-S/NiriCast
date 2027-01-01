@@ -81,3 +81,29 @@ func TestDoctorPythonFallsBackToSystemInterpreter(t *testing.T) {
 		}
 	}
 }
+
+func TestDoctorHintsMatchThePackageManager(t *testing.T) {
+	for manager, want := range map[string]string{
+		"pacman":  "sudo pacman -S python-gobject",
+		"dnf":     "sudo dnf install python3-gobject",
+		"apt-get": "sudo apt-get install python3-gi",
+		"":        "with your package manager",
+	} {
+		report := doctor.FormatReport(doctor.Run(context.Background(), &doctor.Probe{
+			LookPath: func(file string) (string, error) {
+				if file == manager {
+					return "/usr/bin/" + file, nil
+				}
+				return "", errors.New("not found")
+			},
+			RunCommand: func(context.Context, string, ...string) ([]byte, error) { return nil, errors.New("missing") },
+			FileExists: func(string) bool { return false },
+		}))
+		if !strings.Contains(report, want) {
+			t.Errorf("manager %q: missing %q in\n%s", manager, want, report)
+		}
+		if manager != "pacman" && strings.Contains(report, "pacman") {
+			t.Errorf("manager %q: report suggests pacman\n%s", manager, report)
+		}
+	}
+}
