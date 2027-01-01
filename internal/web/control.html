@@ -1177,6 +1177,27 @@
           openTVView: "Open TV View",
           portalReady: "Portal: Ready (node ",
           workerPythonMissing: "No Python with PyGObject and GStreamer WebRTC was found, so video cannot start. Install the dependencies reported by \"niricast doctor\"; NiriCast retries automatically.",
+          workerPortalRejected: "Screen sharing was denied or returned no stream. Click Re-pick Portal Source to try again.",
+          workerCrashed: "The video worker keeps closing. Run \"niricast doctor\" and check the terminal output; NiriCast retries automatically.",
+          errDaemon: "Could not reach NiriCast. Check that it is running",
+          errProfile: "Could not switch profile",
+          errFPS: "Could not switch FPS",
+          errBitrate: "Could not update bitrate",
+          errResolution: "Could not update resolution",
+          errAudio: "Could not switch audio output",
+          errCast: "Could not change the cast source",
+          errTargets: "Could not query Niri windows. Click Refresh Sources to retry",
+          errMove: "Could not move the window",
+          errExtended: "Extended TV failed. Check that vkms is loaded",
+          errLAN: "Could not change the LAN port",
+          errUnpair: "Could not unpair the TV",
+          errPortal: "Could not reset the portal",
+          movedWindow: "Window moved to ",
+          extEnabling: "Enabling the virtual monitor and switching the cast...",
+          extDisabling: "Disabling the virtual monitor...",
+          extEnabled: "Extended TV is active (1080p60).",
+          extDisabled: "Extended TV is off. Casting the laptop monitor.",
+          portalOpening: "Opening the portal picker. Select \"niri Dynamic Cast Target\" in the system dialog.",
           portalUnavailable: "Portal: Unavailable",
           portalWaiting: "Portal: Waiting for screen permission",
           encoderPrefix: "Encoder: ",
@@ -1268,6 +1289,27 @@
           openTVView: "Abrir vista TV",
           portalReady: "Portal: Listo (nodo ",
           workerPythonMissing: "No se encontró un Python con PyGObject y GStreamer WebRTC, por eso el video no puede iniciar. Instala las dependencias que indica \"niricast doctor\"; NiriCast reintenta automáticamente.",
+          workerPortalRejected: "Se rechazó el permiso de pantalla o no devolvió video. Haz clic en Reelegir fuente Portal para intentarlo de nuevo.",
+          workerCrashed: "El proceso de video se cierra repetidamente. Ejecuta \"niricast doctor\" y revisa la terminal; NiriCast reintenta automáticamente.",
+          errDaemon: "No se pudo conectar con NiriCast. Comprueba que esté en ejecución",
+          errProfile: "No se pudo cambiar el perfil",
+          errFPS: "No se pudieron cambiar los FPS",
+          errBitrate: "No se pudo cambiar el bitrate",
+          errResolution: "No se pudo cambiar la resolución",
+          errAudio: "No se pudo cambiar la salida de audio",
+          errCast: "No se pudo cambiar la fuente",
+          errTargets: "No se pudieron consultar las ventanas de Niri. Haz clic en Actualizar para reintentar",
+          errMove: "No se pudo mover la ventana",
+          errExtended: "No se pudo extender el TV. Comprueba que vkms esté cargado",
+          errLAN: "No se pudo cambiar el puerto LAN",
+          errUnpair: "No se pudo desvincular el TV",
+          errPortal: "No se pudo reiniciar el portal",
+          movedWindow: "Ventana movida a ",
+          extEnabling: "Activando el monitor virtual y cambiando la fuente...",
+          extDisabling: "Desactivando el monitor virtual...",
+          extEnabled: "Pantalla extendida activa (1080p60).",
+          extDisabled: "Pantalla extendida desactivada. Se transmite el monitor del laptop.",
+          portalOpening: "Abriendo el selector del portal. Elige \"niri Dynamic Cast Target\" en el diálogo del sistema.",
           portalUnavailable: "Portal: No disponible",
           portalWaiting: "Portal: Esperando permiso de pantalla",
           encoderPrefix: "Codificador: ",
@@ -1315,11 +1357,10 @@
           }
         });
         if (lastStatusData) renderStatus(lastStatusData);
-        fetchTargets();
       }
 
-      btnLangEn.addEventListener("click", function () { applyLang("en"); });
-      btnLangEs.addEventListener("click", function () { applyLang("es"); });
+      btnLangEn.addEventListener("click", function () { applyLang("en"); fetchTargets(); });
+      btnLangEs.addEventListener("click", function () { applyLang("es"); fetchTargets(); });
 
       let currentCastTarget = "monitor";
       let selectedLanUrl = "";
@@ -1337,10 +1378,57 @@
         el.textContent = text;
       }
 
+      const WORKER_ERRORS = {
+        python_missing: "workerPythonMissing",
+        portal_rejected: "workerPortalRejected",
+        worker_crashed: "workerCrashed"
+      };
+
+      // The status poll redraws the alert every few seconds, so keep an action error long enough to read.
+      let actionError = { text: "", until: 0 };
+
+      // True while the system portal picker is open; its banner clears once the portal answers.
+      let portalPicking = false;
+
+      function showActionError(key, err) {
+        actionError = { text: t(key) + " (" + err.message + ").", until: Date.now() + 8000 };
+        setBanner(globalAlert, "error", actionError.text);
+      }
+
+      function requestJSON(url, body) {
+        const options = body === undefined ? {} : {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body)
+        };
+        return fetch(url, options).then(function (r) {
+          if (r.ok) return r.json();
+          return r.text().then(function (text) {
+            throw new Error(text.trim() || "HTTP " + r.status);
+          });
+        });
+      }
+
+      // Posts a setting whose response is the refreshed status.
+      function updateSetting(url, body, errorKey) {
+        return requestJSON(url, body)
+          .then(function (st) {
+            actionError.until = 0;
+            renderStatus(st);
+          })
+          .catch(function (err) { showActionError(errorKey, err); });
+      }
+
       function renderStatus(st) {
         lastStatusData = st;
-        setBanner(globalAlert, "error", st.worker_error ? t("workerPythonMissing") : "");
+        const workerError = WORKER_ERRORS[st.worker_error];
+        const pendingError = Date.now() < actionError.until ? actionError.text : "";
+        setBanner(globalAlert, "error", pendingError || (workerError ? t(workerError) : ""));
         const ready = Boolean(st.portal_ready);
+        if (portalPicking && (ready || st.worker_error)) {
+          portalPicking = false;
+          fetchTargets();
+        }
         badgePortal.setAttribute("data-ready", ready ? "true" : "false");
         badgePortal.textContent = ready
           ? t("portalReady") + (st.node_id || "-") + ")"
@@ -1458,116 +1546,30 @@
       });
 
       function fetchStatus() {
-        return fetch("/api/status")
-          .then(function (r) {
-            if (!r.ok) throw new Error("HTTP " + r.status);
-            return r.json();
-          })
+        return requestJSON("/api/status")
           .then(renderStatus)
           .catch(function (err) {
-            setBanner(globalAlert, "error", "Could not reach NiriCast daemon (" + err.message + "). Check that niricast is running.");
+            setBanner(globalAlert, "error", t("errDaemon") + " (" + err.message + ").");
           });
       }
 
-      function setProfile(profile) {
-        fetch("/api/profile", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ profile: profile })
-        })
-          .then(function (r) { return r.json(); })
-          .then(renderStatus)
-          .catch(function (err) {
-            setBanner(globalAlert, "error", "Failed to switch profile: " + err.message);
-          });
-      }
-
-      function setFPS(fps) {
-        fetch("/api/fps", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ fps: fps })
-        })
-          .then(function (r) { return r.json(); })
-          .then(renderStatus)
-          .catch(function (err) {
-            setBanner(globalAlert, "error", "Failed to switch FPS: " + err.message);
-          });
-      }
-
-      function setBitrate(kbps) {
-        fetch("/api/bitrate", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ bitrate_kbps: kbps })
-        })
-          .then(function (r) {
-            if (!r.ok) throw new Error("HTTP " + r.status);
-            return r.json();
-          })
-          .then(renderStatus)
-          .catch(function (err) {
-            setBanner(globalAlert, "error", "Failed to update bitrate: " + err.message);
-          });
-      }
-
-      function setResolution(maxHeight) {
-        fetch("/api/resolution", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ max_height: maxHeight })
-        })
-          .then(function (r) {
-            if (!r.ok) throw new Error("HTTP " + r.status);
-            return r.json();
-          })
-          .then(renderStatus)
-          .catch(function (err) {
-            setBanner(globalAlert, "error", "Failed to update resolution: " + err.message);
-          });
-      }
-
-      function setTVAudioOnly(enabled) {
-        fetch("/api/audio/tv-only", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ enabled: enabled })
-        })
-          .then(function (r) {
-            if (!r.ok) throw new Error("HTTP " + r.status);
-            return r.json();
-          })
-          .then(renderStatus)
-          .catch(function (err) {
-            setBanner(globalAlert, "error", "Failed to switch audio output: " + err.message);
-          });
-      }
+      function setProfile(profile) { updateSetting("/api/profile", { profile: profile }, "errProfile"); }
+      function setFPS(fps) { updateSetting("/api/fps", { fps: fps }, "errFPS"); }
+      function setBitrate(kbps) { updateSetting("/api/bitrate", { bitrate_kbps: kbps }, "errBitrate"); }
+      function setResolution(maxHeight) { updateSetting("/api/resolution", { max_height: maxHeight }, "errResolution"); }
+      function setTVAudioOnly(enabled) { updateSetting("/api/audio/tv-only", { enabled: enabled }, "errAudio"); }
+      function setLANEnabled(enabled) { updateSetting("/api/lan", { enabled: enabled }, "errLAN"); }
+      function unpairTV() { updateSetting("/api/unpair", {}, "errUnpair"); }
 
       function sendNiriCast(payload) {
-        fetch("/api/niri", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload)
-        })
-          .then(function (r) {
-            if (!r.ok) throw new Error("HTTP " + r.status);
-            return r.json();
-          })
-          .then(function () {
-            return Promise.all([fetchStatus(), fetchTargets()]);
-          })
-          .catch(function (err) {
-            setBanner(globalAlert, "error", "Niri dynamic cast action failed: " + err.message);
-          });
+        requestJSON("/api/niri", payload)
+          .then(function () { return fetchStatus().then(fetchTargets); })
+          .catch(function (err) { showActionError("errCast", err); });
       }
 
       function fetchTargets() {
         setBanner(targetsState, "loading", t("loadingTargets"));
-        return fetch("/api/niri/targets")
-          .then(function (r) {
-            if (!r.ok) throw new Error("HTTP " + r.status);
-            return r.json();
-          })
+        return requestJSON("/api/niri/targets")
           .then(function (data) {
             setBanner(targetsState, "ready", "");
             const outputs = Array.isArray(data.outputs) ? data.outputs : [];
@@ -1690,7 +1692,7 @@
             }
           })
           .catch(function (err) {
-            setBanner(targetsState, "error", "Could not query Niri windows (" + err.message + "). Click Refresh Sources to retry.");
+            setBanner(targetsState, "error", t("errTargets") + " (" + err.message + ").");
           });
       }
 
@@ -1710,71 +1712,19 @@
       btnCastMonitor.addEventListener("click", function () { sendNiriCast({ target: "monitor" }); });
       btnCastWindow.addEventListener("click", function () { sendNiriCast({ target: "window" }); });
       function moveWindowToOutput(id, output) {
-        fetch("/api/niri/move", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ id: id, output: output })
-        })
-          .then(function (r) {
-            if (!r.ok) throw new Error("HTTP " + r.status);
-            return r.json();
-          })
-          .then(function () {
-            setBanner(targetsState, "ready", "Moved window #" + id + " to " + output + ".");
-            return fetchTargets();
-          })
-          .catch(function (err) {
-            setBanner(targetsState, "error", "Failed to move window (" + err.message + ").");
-          });
+        requestJSON("/api/niri/move", { id: id, output: output })
+          .then(fetchTargets)
+          .then(function () { setBanner(targetsState, "ready", t("movedWindow") + output + "."); })
+          .catch(function (err) { setBanner(targetsState, "error", t("errMove") + " (" + err.message + ")."); });
       }
 
       function setExtendedTV(enabled) {
-        setBanner(targetsState, "loading", enabled ? "Enabling Virtual-1 (1080p60) and switching cast..." : "Disabling Virtual-1...");
-        fetch("/api/niri/extended", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ enabled: enabled, output: virtualOutputName })
-        })
-          .then(function (r) {
-            if (!r.ok) throw new Error("HTTP " + r.status);
-            return r.json();
-          })
-          .then(function (data) {
-            currentCastTarget = data.cast_target || currentCastTarget;
-            setBanner(targetsState, "ready", enabled ? "Extended TV active on " + data.output + " (1080p60)." : "Extended TV disabled; casting laptop monitor.");
-            return fetchStatus().then(fetchTargets);
-          })
-          .catch(function (err) {
-            setBanner(targetsState, "error", "Extended TV failed (" + err.message + "). Ensure vkms is loaded.");
-          });
-      }
-
-      function setLANEnabled(enabled) {
-        fetch("/api/lan", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ enabled: enabled })
-        })
-          .then(function (r) {
-            if (!r.ok) throw new Error("HTTP " + r.status);
-            return r.json();
-          })
-          .then(renderStatus)
-          .catch(function (err) {
-            setBanner(globalAlert, "error", "Failed to toggle LAN port: " + err.message);
-          });
-      }
-
-      function unpairTV() {
-        fetch("/api/unpair", { method: "POST" })
-          .then(function (r) {
-            if (!r.ok) throw new Error("HTTP " + r.status);
-            return r.json();
-          })
-          .then(renderStatus)
-          .catch(function (err) {
-            setBanner(globalAlert, "error", "Failed to unpair TV: " + err.message);
-          });
+        setBanner(targetsState, "loading", t(enabled ? "extEnabling" : "extDisabling"));
+        requestJSON("/api/niri/extended", { enabled: enabled, output: virtualOutputName })
+          .then(fetchStatus)
+          .then(fetchTargets)
+          .then(function () { setBanner(targetsState, "ready", t(enabled ? "extEnabled" : "extDisabled")); })
+          .catch(function (err) { setBanner(targetsState, "error", t("errExtended") + " (" + err.message + ")."); });
       }
 
       btnLanOpen.addEventListener("click", function () { setLANEnabled(true); });
@@ -1786,22 +1736,16 @@
       btnExtOn.addEventListener("click", function () { setExtendedTV(true); });
       btnExtOff.addEventListener("click", function () { setExtendedTV(false); });
       btnResetPortal.addEventListener("click", function () {
-        setBanner(targetsState, "loading", "Opening portal picker... Select 'niri Dynamic Cast Target' in the system dialog.");
-        fetch("/api/portal/reset", { method: "POST" })
-          .then(function (r) {
-            if (!r.ok) throw new Error("HTTP " + r.status);
-            return r.json();
-          })
-          .then(function () {
-            setBanner(targetsState, "ready", "Portal reset. Select 'niri Dynamic Cast Target' in the system dialog, then refresh the TV.");
-          })
-          .catch(function (err) {
-            setBanner(targetsState, "error", "Failed to reset portal (" + err.message + ").");
-          });
+        setBanner(targetsState, "loading", t("portalOpening"));
+        portalPicking = true;
+        requestJSON("/api/portal/reset", {})
+          .then(fetchStatus)
+          .catch(function (err) { portalPicking = false; setBanner(targetsState, "error", t("errPortal") + " (" + err.message + ")."); });
       });
 
       applyLang(currentLang);
-      fetchStatus();
+      // Load the status first: the source list highlights the cast target it reports.
+      fetchStatus().then(fetchTargets);
       setInterval(fetchStatus, 3000);
     })();
   </script>

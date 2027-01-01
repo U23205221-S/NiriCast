@@ -21,10 +21,24 @@ import (
 //go:embed gst_worker.py
 var defaultWorkerScript string
 
-// ErrorPythonMissing is the StartupError code for a host without a usable Python interpreter.
-const ErrorPythonMissing = "python_missing"
+// StartupError codes.
+const (
+	// ErrorPythonMissing means the host has no usable Python interpreter.
+	ErrorPythonMissing = "python_missing"
+	// ErrorPortalRejected means the screen share request was denied or returned no stream.
+	ErrorPortalRejected = "portal_rejected"
+	// ErrorWorkerCrashed means the worker keeps exiting before the portal is ready.
+	ErrorWorkerCrashed = "worker_crashed"
+)
 
-const defaultPythonRetry = 5 * time.Second
+const (
+	defaultPythonRetry = 5 * time.Second
+	// A worker that exits sooner than quickExit counts as failing and is restarted with backoff.
+	quickExit         = 5 * time.Second
+	minRestartDelay   = 100 * time.Millisecond
+	maxRestartDelay   = 5 * time.Second
+	crashedAfterExits = 3
+)
 
 // Config defines parameters for the supervised Wayland/GStreamer media worker.
 type Config struct {
@@ -65,6 +79,7 @@ type Event struct {
 	Candidate     string `json:"candidate,omitempty"`
 	SDPMLineIndex int    `json:"sdpMLineIndex,omitempty"`
 	Error         string `json:"error,omitempty"`
+	Code          string `json:"code,omitempty"`
 }
 
 // Supervisor manages the child Python/GStreamer process, auto-restarting it on unexpected crashes.
@@ -77,6 +92,7 @@ type Supervisor struct {
 	nodeID   uint32
 	pwFD     int
 	handlers []func(Event)
+	onExit   []func()
 
 	startupError string
 }
@@ -102,7 +118,7 @@ func NewSupervisor(cfg Config) *Supervisor {
 	return &Supervisor{cfg: cfg}
 }
 
-// StartupError returns a stable code while the worker cannot be launched, or "" otherwise.
+// StartupError returns a stable code while the worker cannot provide a screen stream, or "" otherwise.
 func (s *Supervisor) StartupError() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -120,6 +136,13 @@ func (s *Supervisor) OnEvent(fn func(Event)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.handlers = append(s.handlers, fn)
+}
+
+// OnExit registers a callback invoked when the worker process ends and its portal session is gone.
+func (s *Supervisor) OnExit(fn func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.onExit = append(s.onExit, fn)
 }
 
 // SetProfile updates the active streaming profile and bitrate for new or reconnected offers.
@@ -225,6 +248,7 @@ func (s *Supervisor) ResetPortal() error {
 	s.mu.Lock()
 	s.nodeID = 0
 	s.pwFD = 0
+	s.startupError = ""
 	stdin := s.stdin
 	s.mu.Unlock()
 
@@ -304,7 +328,13 @@ func (s *Supervisor) Send(cmd Command) error {
 
 func (s *Supervisor) superviseLoop(ctx context.Context, firstStart chan<- error) {
 	first := true
+	defer func() {
+		if first {
+			firstStart <- ctx.Err()
+		}
+	}()
 	python := ""
+	quickExits := 0
 	for {
 		if ctx.Err() != nil {
 			return
@@ -312,8 +342,11 @@ func (s *Supervisor) superviseLoop(ctx context.Context, firstStart chan<- error)
 
 		if python == "" {
 			resolved, err := s.cfg.ResolvePython(ctx)
+			if ctx.Err() != nil {
+				return
+			}
 			if err != nil {
-				if s.StartupError() == "" && ctx.Err() == nil {
+				if s.StartupError() != ErrorPythonMissing {
 					log.Printf("media worker: %v; run 'niricast doctor' (retrying every %s)", err, s.cfg.PythonRetry)
 				}
 				s.setStartupError(ErrorPythonMissing)
@@ -329,7 +362,9 @@ func (s *Supervisor) superviseLoop(ctx context.Context, firstStart chan<- error)
 				continue
 			}
 			python = resolved
-			s.setStartupError("")
+			if s.StartupError() == ErrorPythonMissing {
+				s.setStartupError("")
+			}
 		}
 
 		script := s.cfg.CustomScript
@@ -345,6 +380,7 @@ func (s *Supervisor) superviseLoop(ctx context.Context, firstStart chan<- error)
 		stdin, err := cmd.StdinPipe()
 		if err != nil {
 			if first {
+				first = false
 				firstStart <- err
 				return
 			}
@@ -354,6 +390,7 @@ func (s *Supervisor) superviseLoop(ctx context.Context, firstStart chan<- error)
 		stdout, err := cmd.StdoutPipe()
 		if err != nil {
 			if first {
+				first = false
 				firstStart <- err
 				return
 			}
@@ -363,6 +400,7 @@ func (s *Supervisor) superviseLoop(ctx context.Context, firstStart chan<- error)
 
 		if err := cmd.Start(); err != nil {
 			if first {
+				first = false
 				firstStart <- err
 				return
 			}
@@ -379,6 +417,7 @@ func (s *Supervisor) superviseLoop(ctx context.Context, firstStart chan<- error)
 			firstStart <- nil
 		}
 
+		startedAt := time.Now()
 		scanner := bufio.NewScanner(stdout)
 		scanner.Buffer(make([]byte, 64*1024), 1024*1024)
 		for scanner.Scan() {
@@ -393,8 +432,50 @@ func (s *Supervisor) superviseLoop(ctx context.Context, firstStart chan<- error)
 		if ctx.Err() != nil {
 			return
 		}
-		time.Sleep(100 * time.Millisecond)
+		wasReady := s.handleExit()
+
+		delay := minRestartDelay
+		if time.Since(startedAt) >= quickExit {
+			quickExits = 0
+		} else {
+			quickExits++
+			delay = restartDelay(quickExits)
+			// The interpreter may have been removed or upgraded, so look it up again.
+			python = ""
+			if !wasReady && quickExits >= crashedAfterExits {
+				s.setStartupError(ErrorWorkerCrashed)
+			}
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(delay):
+		}
 	}
+}
+
+// restartDelay doubles the wait for each consecutive quick exit, up to maxRestartDelay.
+func restartDelay(quickExits int) time.Duration {
+	delay := minRestartDelay
+	for i := 1; i < quickExits && delay < maxRestartDelay; i++ {
+		delay *= 2
+	}
+	return min(delay, maxRestartDelay)
+}
+
+// handleExit forgets the portal session owned by the finished process and reports whether it was ready.
+func (s *Supervisor) handleExit() bool {
+	s.mu.Lock()
+	wasReady := s.nodeID != 0
+	s.stdin = nil
+	s.nodeID = 0
+	s.pwFD = 0
+	callbacks := append([]func(){}, s.onExit...)
+	s.mu.Unlock()
+
+	for _, fn := range callbacks {
+		fn()
+	}
+	return wasReady
 }
 
 func (s *Supervisor) handleEvent(ev Event) {
@@ -402,6 +483,10 @@ func (s *Supervisor) handleEvent(ev Event) {
 	if ev.Type == "portal_ready" {
 		s.nodeID = ev.NodeID
 		s.pwFD = ev.PipeWireFD
+		s.startupError = ""
+	}
+	if ev.Code == ErrorPortalRejected {
+		s.startupError = ErrorPortalRejected
 	}
 	if ev.Type == "offer" && ev.SDP != "" {
 		stCfg := stream.Config{

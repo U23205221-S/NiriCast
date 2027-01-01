@@ -4,7 +4,9 @@ package pyenv
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os/exec"
+	"strings"
 	"time"
 )
 
@@ -49,13 +51,24 @@ func Resolve(ctx context.Context, lookPath LookPathFunc, run RunFunc) (string, e
 	if len(candidates) == 0 || candidates[0] != SystemPython {
 		candidates = append(candidates, SystemPython)
 	}
+	var failures []string
 	for _, python := range candidates {
 		probeCtx, cancel := context.WithTimeout(ctx, probeTimeout)
-		_, err := run(probeCtx, python, "-c", probeScript)
+		out, err := run(probeCtx, python, "-c", probeScript)
 		cancel()
 		if err == nil {
 			return python, nil
 		}
+		failures = append(failures, fmt.Sprintf("%s: %s", python, lastLine(out, err)))
 	}
-	return "", ErrNoUsablePython
+	return "", fmt.Errorf("%w (%s)", ErrNoUsablePython, strings.Join(failures, "; "))
+}
+
+// lastLine returns the final output line, where Python prints the exception, or err when there is none.
+func lastLine(out []byte, err error) string {
+	text := strings.TrimSpace(string(out))
+	if text == "" {
+		return err.Error()
+	}
+	return text[strings.LastIndexByte(text, '\n')+1:]
 }

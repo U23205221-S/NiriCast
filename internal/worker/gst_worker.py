@@ -4,6 +4,7 @@ import os
 import random
 import re
 import sys
+import threading
 import gi
 
 gi.require_version("Gio", "2.0")
@@ -16,9 +17,18 @@ from gi.repository import Gio, GLib, Gst, GstSdp, GstWebRTC
 Gst.init(None)
 
 
+_emit_lock = threading.Lock()
+
+
 def emit(payload):
-    sys.stdout.write(json.dumps(payload) + "\n")
-    sys.stdout.flush()
+    # WebRTC callbacks emit from GStreamer threads, so serialize writes to keep one event per line.
+    with _emit_lock:
+        sys.stdout.write(json.dumps(payload) + "\n")
+        sys.stdout.flush()
+
+
+def emit_portal_error(message):
+    emit({"type": "error", "code": "portal_rejected", "error": message})
 
 
 class PortalScreenCast:
@@ -53,7 +63,10 @@ class PortalScreenCast:
             return
         try:
             os.makedirs(os.path.dirname(self.token_path), exist_ok=True)
-            with open(self.token_path, "w", encoding="utf-8") as f:
+            # The token grants screen capture without a prompt, so keep it private to the user.
+            fd = os.open(self.token_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            os.fchmod(fd, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
                 f.write(token)
         except Exception:
             pass
@@ -93,7 +106,7 @@ class PortalScreenCast:
 
         def after_create(code, results):
             if code != 0:
-                emit({"type": "error", "error": f"CreateSession rejected ({code})"})
+                emit_portal_error(f"CreateSession rejected ({code})")
                 return
             self.session_handle = results.get("session_handle")
             self._select_sources(on_ready)
@@ -125,7 +138,7 @@ class PortalScreenCast:
 
         def after_select(code, _results):
             if code != 0:
-                emit({"type": "error", "error": f"SelectSources rejected ({code})"})
+                emit_portal_error(f"SelectSources rejected ({code})")
                 return
             self._start_stream(on_ready)
 
@@ -144,13 +157,13 @@ class PortalScreenCast:
     def _start_stream(self, on_ready):
         def after_start(code, results):
             if code != 0:
-                emit({"type": "error", "error": f"Start rejected ({code})"})
+                emit_portal_error(f"Start rejected ({code})")
                 return
             if "restore_token" in results:
                 self._save_token(results["restore_token"])
             streams = results.get("streams", [])
             if not streams:
-                emit({"type": "error", "error": "No PipeWire streams returned by portal"})
+                emit_portal_error("No PipeWire streams returned by portal")
                 return
             self.node_id = int(streams[0][0])
             res, fd_list = self.portal.call_with_unix_fd_list_sync(
@@ -321,9 +334,16 @@ def main():
             except Exception as exc:
                 emit({"type": "error", "peer_id": peer_id, "error": str(exc)})
         elif ctype == "answer" and peer_id in peers:
-            peers[peer_id].handle_answer(cmd.get("sdp", ""))
+            # An exception escaping this callback would make GLib drop the stdin watch for good.
+            try:
+                peers[peer_id].handle_answer(cmd.get("sdp", ""))
+            except Exception as exc:
+                emit({"type": "error", "peer_id": peer_id, "error": f"invalid answer: {exc}"})
         elif ctype == "ice" and peer_id in peers:
-            peers[peer_id].handle_ice(cmd.get("sdpMLineIndex", 0), cmd.get("candidate", ""))
+            try:
+                peers[peer_id].handle_ice(cmd.get("sdpMLineIndex", 0), cmd.get("candidate", ""))
+            except Exception as exc:
+                print(f"ignored ICE candidate: {exc}", file=sys.stderr)
         elif ctype == "set_bitrate":
             kbps = cmd.get("bitrate_kbps", 0)
             for sess in list(peers.values()):

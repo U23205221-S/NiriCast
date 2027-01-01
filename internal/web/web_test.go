@@ -144,3 +144,36 @@ func TestControlHTMLReportsWorkerError(t *testing.T) {
 		t.Fatalf("workerPythonMissing translations = %d, want 2 (en, es)", n)
 	}
 }
+
+func TestControlHTMLTranslatesEveryMessage(t *testing.T) {
+	html := string(web.ControlHTML())
+	_, dict, _ := strings.Cut(html, "\n        en: {")
+	en, rest, _ := strings.Cut(dict, "\n        es: {")
+	es, script, _ := strings.Cut(rest, "\n      };")
+
+	key := regexp.MustCompile(`(?m)^ {10}(\w+): "`)
+	keys := func(block string) map[string]bool {
+		found := map[string]bool{}
+		for _, m := range key.FindAllStringSubmatch(block, -1) {
+			found[m[1]] = true
+		}
+		return found
+	}
+	enKeys, esKeys := keys(en), keys(es)
+	if len(enKeys) == 0 {
+		t.Fatal("English dictionary not found")
+	}
+	for k := range enKeys {
+		if !esKeys[k] {
+			t.Errorf("missing Spanish text for %q", k)
+		}
+	}
+	for k := range esKeys {
+		if !enKeys[k] {
+			t.Errorf("missing English text for %q", k)
+		}
+	}
+	if m := regexp.MustCompile(`setBanner\(\w+, "\w+", "[^"]+`).FindString(script); m != "" {
+		t.Errorf("banner text bypasses translation: %s", m)
+	}
+}

@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -29,6 +30,7 @@ const (
 	maxGlobalPairFailures = 5
 	pairFailWindow        = 30 * time.Second
 	maxConcurrentPeers    = 4
+	peerIDPrefix          = "tv-"
 	defaultWSPingInterval = 15 * time.Second
 	defaultWSPongTimeout  = 35 * time.Second
 )
@@ -118,6 +120,7 @@ type Server struct {
 	peerSeq            atomic.Uint64
 	peers              map[string]*WSConn
 	pendingOffers      map[string]bool
+	activePeer         string
 	onProfileChange    func(stream.Profile) error
 	onFPSChange        func(int) error
 }
@@ -150,6 +153,7 @@ func New(opts Options) *Server {
 	}
 	if opts.Worker != nil {
 		opts.Worker.OnEvent(s.handleWorkerEvent)
+		opts.Worker.OnExit(s.handleWorkerExit)
 	}
 	return s
 }
@@ -554,7 +558,7 @@ func (s *Server) handleProfile(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	s.renegotiatePeers()
+	s.renegotiateActivePeer()
 	s.handleStatus(w, r)
 }
 
@@ -590,7 +594,7 @@ func (s *Server) handleFPS(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	s.renegotiatePeers()
+	s.renegotiateActivePeer()
 	s.handleStatus(w, r)
 }
 
@@ -647,24 +651,88 @@ func (s *Server) handleResolution(w http.ResponseWriter, r *http.Request) {
 	if wrk != nil {
 		wrk.SetMaxHeight(req.MaxHeight)
 	}
-	s.renegotiatePeers()
+	s.renegotiateActivePeer()
 	s.handleStatus(w, r)
 }
 
-func (s *Server) renegotiatePeers() {
+// renegotiateActivePeer re-offers the stream so the playing viewer picks up new settings.
+func (s *Server) renegotiateActivePeer() {
 	s.mu.Lock()
-	ready := s.portalReady
 	wrk := s.opts.Worker
-	var peerIDs []string
-	if ready && wrk != nil {
-		for pid := range s.peers {
-			peerIDs = append(peerIDs, pid)
+	peerID := s.activePeer
+	if peerID == "" {
+		peerID = s.newestPeerLocked()
+	}
+	ready := s.portalReady
+	s.mu.Unlock()
+
+	if ready && wrk != nil && peerID != "" {
+		_ = wrk.Send(worker.Command{Type: "create_offer", PeerID: peerID})
+	}
+}
+
+// newestPeerLocked returns the most recently connected viewer, or "".
+func (s *Server) newestPeerLocked() string {
+	newest, newestSeq := "", uint64(0)
+	for pid := range s.peers {
+		seq, err := strconv.ParseUint(strings.TrimPrefix(pid, peerIDPrefix), 10, 64)
+		if err == nil && seq > newestSeq {
+			newest, newestSeq = pid, seq
 		}
+	}
+	return newest
+}
+
+// activatePeer makes peerID the playing viewer. The worker streams to one peer at a time, so the
+// previous one is told it was replaced; otherwise both would keep reconnecting and evicting each other.
+// It reports whether the portal is ready; when it is not, the offer is queued until it is.
+func (s *Server) activatePeer(peerID string) bool {
+	s.mu.Lock()
+	var replaced *WSConn
+	if s.activePeer != peerID {
+		replaced = s.peers[s.activePeer]
+	}
+	s.activePeer = peerID
+	ready := s.portalReady
+	if !ready {
+		s.pendingOffers = map[string]bool{peerID: true}
 	}
 	s.mu.Unlock()
 
-	for _, pid := range peerIDs {
-		_ = wrk.Send(worker.Command{Type: "create_offer", PeerID: pid})
+	if replaced != nil {
+		_ = replaced.WriteText([]byte(`{"type":"replaced"}`))
+	}
+	return ready
+}
+
+// removePeer forgets a disconnected viewer and hands the stream to the newest one still connected.
+func (s *Server) removePeer(peerID string, wrk *worker.Supervisor) {
+	s.mu.Lock()
+	delete(s.peers, peerID)
+	delete(s.pendingOffers, peerID)
+	next := ""
+	if s.activePeer == peerID {
+		s.activePeer = ""
+		next = s.newestPeerLocked()
+	}
+	s.mu.Unlock()
+
+	if wrk != nil {
+		_ = wrk.Send(worker.Command{Type: "stop_peer", PeerID: peerID})
+	}
+	if next != "" {
+		s.dispatchPeerCommand(worker.Command{Type: "create_offer", PeerID: next}, wrk)
+	}
+}
+
+// handleWorkerExit drops the finished portal session and queues the playing viewer for the next one.
+func (s *Server) handleWorkerExit() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.portalReady = false
+	s.nodeID = 0
+	if s.activePeer != "" {
+		s.pendingOffers[s.activePeer] = true
 	}
 }
 
@@ -907,7 +975,7 @@ func (s *Server) handleTVAudioOnly(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	s.renegotiatePeers()
+	s.renegotiateActivePeer()
 	s.handleStatus(w, r)
 }
 
@@ -917,6 +985,7 @@ func (s *Server) detachAllPeersLocked() (map[string]*WSConn, *worker.Supervisor)
 		peers[pid] = conn
 	}
 	s.peers = make(map[string]*WSConn)
+	s.activePeer = ""
 	s.pendingOffers = make(map[string]bool)
 	return peers, s.opts.Worker
 }
@@ -930,13 +999,6 @@ func closeDetachedPeers(peers map[string]*WSConn, wrk *worker.Supervisor) {
 			_ = conn.Close()
 		}
 	}
-}
-
-func (s *Server) disconnectAllPeers() {
-	s.mu.Lock()
-	peers, wrk := s.detachAllPeersLocked()
-	s.mu.Unlock()
-	closeDetachedPeers(peers, wrk)
 }
 
 func (s *Server) resetPairingLocked(clearRateLimits bool) error {
@@ -1111,7 +1173,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	peerID := fmt.Sprintf("tv-%d", s.peerSeq.Add(1))
+	peerID := fmt.Sprintf("%s%d", peerIDPrefix, s.peerSeq.Add(1))
 
 	s.mu.Lock()
 	if len(s.peers) >= maxConcurrentPeers {
@@ -1151,13 +1213,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	done := make(chan struct{})
 	defer func() {
 		close(done)
-		s.mu.Lock()
-		delete(s.peers, peerID)
-		delete(s.pendingOffers, peerID)
-		s.mu.Unlock()
-		if wrk != nil {
-			_ = wrk.Send(worker.Command{Type: "stop_peer", PeerID: peerID})
-		}
+		s.removePeer(peerID, wrk)
 		_ = ws.Close()
 	}()
 
@@ -1228,16 +1284,8 @@ func (s *Server) dispatchPeerCommand(msg worker.Command, wrk *worker.Supervisor)
 		return false
 	}
 
-	if safe.Type == "create_offer" {
-		s.mu.Lock()
-		ready := s.portalReady
-		if !ready {
-			s.pendingOffers[safe.PeerID] = true
-		}
-		s.mu.Unlock()
-		if !ready {
-			return false
-		}
+	if safe.Type == "create_offer" && !s.activatePeer(safe.PeerID) {
+		return false
 	}
 	if wrk != nil {
 		_ = wrk.Send(safe)
