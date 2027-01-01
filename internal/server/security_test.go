@@ -152,3 +152,60 @@ func TestWSReadTextRejectsUnmaskedClientFrame(t *testing.T) {
 		t.Fatalf("expected unmasked client frame error, got %v", err)
 	}
 }
+
+func TestQuitStopsTheDaemonOnlyFromTheLocalPanel(t *testing.T) {
+	quits := 0
+	srv := New(Options{
+		ControlHTML: []byte("<html>control</html>"),
+		OnQuit:      func() { quits++ },
+	})
+	local, lan := srv.Handler(), srv.ViewerHandler()
+
+	send := func(h http.Handler, method, remote, host, origin string) int {
+		req := httptest.NewRequest(method, "http://"+host+"/api/quit", strings.NewReader("{}"))
+		req.RemoteAddr = remote
+		req.Header.Set("Origin", origin)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Code
+	}
+
+	const panel = "http://127.0.0.1:3131"
+	rejected := []struct {
+		name                   string
+		handler                http.Handler
+		method, remote, origin string
+		want                   int
+	}{
+		{"wrong method", local, http.MethodGet, "127.0.0.1:5000", panel, http.StatusMethodNotAllowed},
+		{"another site", local, http.MethodPost, "127.0.0.1:5000", "http://evil.example", http.StatusForbidden},
+		{"LAN client on the local server", local, http.MethodPost, "192.168.1.50:5000", panel, http.StatusForbidden},
+		{"LAN server", lan, http.MethodPost, "192.168.1.50:5000", panel, http.StatusNotFound},
+	}
+	for _, tc := range rejected {
+		if code := send(tc.handler, tc.method, tc.remote, "127.0.0.1:3131", tc.origin); code != tc.want {
+			t.Errorf("%s: code = %d, want %d", tc.name, code, tc.want)
+		}
+	}
+	if quits != 0 {
+		t.Fatalf("rejected requests stopped the daemon %d times", quits)
+	}
+
+	if code := send(local, http.MethodPost, "127.0.0.1:5000", "127.0.0.1:3131", panel); code != http.StatusOK {
+		t.Fatalf("quit = %d, want 200", code)
+	}
+	if quits != 1 {
+		t.Fatalf("OnQuit ran %d times, want 1", quits)
+	}
+}
+
+func TestIconIsServedToThePages(t *testing.T) {
+	srv := New(Options{IconSVG: []byte("<svg/>")})
+	req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:3131/niricast.svg", nil)
+	req.RemoteAddr = "127.0.0.1:5000"
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "image/svg+xml" || rec.Body.String() != "<svg/>" {
+		t.Fatalf("icon = %d %q %q", rec.Code, rec.Header().Get("Content-Type"), rec.Body.String())
+	}
+}

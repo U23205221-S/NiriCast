@@ -4,6 +4,7 @@ set -euo pipefail
 REPO="${NIRICAST_REPO:-U23205221-S/NiriCast}"
 BIN_DIR="${NIRICAST_BIN_DIR:-$HOME/.local/bin}"
 APP_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+ICON_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/scalable/apps"
 SKIP_DEPS=false
 FROM_SOURCE=false
 WITH_VKMS=false
@@ -119,6 +120,10 @@ install_desktop_entry() {
   fi
 }
 
+install_icon() {
+  install -Dm 644 "$1" "$ICON_DIR/niricast.svg"
+}
+
 path_contains() {
   local target="${1%/}"
   local entry
@@ -218,6 +223,7 @@ install_binary() {
     if [ -f "./packaging/niricast.desktop" ]; then
       install_desktop_entry "./packaging/niricast.desktop"
     fi
+    install_icon "./internal/web/niricast.svg"
     return
   fi
 
@@ -274,6 +280,10 @@ install_binary() {
   install -m 755 "$TMP_DIR/niricast" "$BIN_DIR/niricast"
   if [ -f "$TMP_DIR/packaging/niricast.desktop" ]; then
     install_desktop_entry "$TMP_DIR/packaging/niricast.desktop"
+  fi
+  # Releases up to 0.4.0 have no icon of their own.
+  if [ -f "$TMP_DIR/packaging/niricast.svg" ]; then
+    install_icon "$TMP_DIR/packaging/niricast.svg"
   fi
 }
 
