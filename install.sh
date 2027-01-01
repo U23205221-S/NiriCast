@@ -76,26 +76,30 @@ install_deps() {
     sudo dnf install -y \
       gstreamer1 gstreamer1-plugins-base gstreamer1-plugins-good \
       gstreamer1-plugins-bad-free pipewire-gstreamer \
-      gstreamer1-vaapi python3-gobject xdg-desktop-portal \
+      libnice-gstreamer1 gstreamer1-vaapi python3-gobject xdg-desktop-portal \
       xdg-desktop-portal-gnome pipewire
   elif command -v apt-get >/dev/null 2>&1; then
     info "Detected apt-get (Debian / Ubuntu / derivatives)"
     sudo apt-get update
     sudo apt-get install -y \
       gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
-      gstreamer1.0-plugins-bad gstreamer1.0-pipewire gstreamer1.0-vaapi \
-      python3-gi xdg-desktop-portal xdg-desktop-portal-gnome pipewire
+      gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-gl \
+      gstreamer1.0-nice gstreamer1.0-pipewire gstreamer1.0-vaapi \
+      python3-gi gir1.2-gst-plugins-bad-1.0 \
+      xdg-desktop-portal xdg-desktop-portal-gnome pipewire
   elif command -v zypper >/dev/null 2>&1; then
     info "Detected zypper (openSUSE)"
     sudo zypper --non-interactive install --no-recommends \
-      gstreamer gstreamer-plugins-base gstreamer-plugins-good \
-      gstreamer-plugins-bad gstreamer-plugins-vaapi pipewire \
-      pipewire-modules-0_3 python3-gobject \
+      gstreamer gstreamer-utils gstreamer-plugins-base gstreamer-plugins-good \
+      gstreamer-plugins-bad gstreamer-plugins-vaapi gstreamer-libnice \
+      gstreamer-plugin-pipewire typelib-1_0-GstWebRTC-1_0 \
+      pipewire pipewire-modules-0_3 python3-gobject \
       xdg-desktop-portal xdg-desktop-portal-gnome
   elif command -v xbps-install >/dev/null 2>&1; then
     info "Detected xbps-install (Void Linux)"
     sudo xbps-install -Sy \
       gstreamer1 gst-plugins-base1 gst-plugins-good1 gst-plugins-bad1 \
+      gst-plugins-ugly1 gstreamer1-pipewire libnice \
       pipewire python3-gobject \
       xdg-desktop-portal xdg-desktop-portal-gnome
   else

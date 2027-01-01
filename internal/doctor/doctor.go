@@ -106,32 +106,32 @@ var packageManagers = []packages{
 	{
 		binary: "pacman", install: "sudo pacman -S",
 		python:  "python-gobject gst-plugins-bad",
-		plugins: "gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-plugin-pipewire",
+		plugins: "gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-plugin-pipewire libnice",
 		encoder: "gst-plugin-va gst-plugins-ugly",
 	},
 	{
 		binary: "dnf", install: "sudo dnf install",
 		python:  "python3-gobject gstreamer1-plugins-bad-free",
-		plugins: "gstreamer1 gstreamer1-plugins-base gstreamer1-plugins-good gstreamer1-plugins-bad-free pipewire-gstreamer",
-		encoder: "gstreamer1-plugins-bad-free gstreamer1-vaapi",
+		plugins: "gstreamer1 gstreamer1-plugins-base gstreamer1-plugins-good gstreamer1-plugins-bad-free pipewire-gstreamer libnice-gstreamer1",
+		encoder: "gstreamer1-plugins-bad-free gstreamer1-plugins-ugly (the second one needs RPM Fusion)",
 	},
 	{
 		binary: "apt-get", install: "sudo apt-get install",
 		python:  "python3-gi gir1.2-gst-plugins-bad-1.0",
-		plugins: "gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-pipewire",
+		plugins: "gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-gl gstreamer1.0-nice gstreamer1.0-pipewire",
 		encoder: "gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly",
 	},
 	{
 		binary: "zypper", install: "sudo zypper install",
-		python:  "python3-gobject gstreamer-plugins-bad",
-		plugins: "gstreamer gstreamer-plugins-base gstreamer-plugins-good gstreamer-plugins-bad",
-		encoder: "gstreamer-plugins-bad gstreamer-plugins-vaapi",
+		python:  "python3-gobject typelib-1_0-GstWebRTC-1_0",
+		plugins: "gstreamer-utils gstreamer-plugins-base gstreamer-plugins-good gstreamer-plugins-bad gstreamer-plugin-pipewire gstreamer-libnice",
+		encoder: "gstreamer-plugins-bad gstreamer-plugins-ugly",
 	},
 	{
 		binary: "xbps-install", install: "sudo xbps-install -S",
 		python:  "python3-gobject gst-plugins-bad1",
-		plugins: "gstreamer1 gst-plugins-base1 gst-plugins-good1 gst-plugins-bad1",
-		encoder: "gst-plugins-bad1",
+		plugins: "gstreamer1 gst-plugins-base1 gst-plugins-good1 gst-plugins-bad1 gstreamer1-pipewire libnice",
+		encoder: "gst-plugins-bad1 gst-plugins-ugly1",
 	},
 }
 
@@ -188,10 +188,11 @@ func checkPythonGI(ctx context.Context, pr Probe) CheckResult {
 }
 
 func checkGStreamerPlugins(ctx context.Context, pr Probe) CheckResult {
-	required := []string{"pipewiresrc", "webrtcbin", "rtph264pay", "h264parse", "capssetter"}
+	// webrtcbin registers without its ICE, DTLS and SRTP elements but cannot connect, so check them too.
+	required := []string{"pipewiresrc", "glupload", "webrtcbin", "nicesink", "dtlsenc", "srtpenc", "rtph264pay", "h264parse", "opusenc", "capssetter"}
 	var missing []string
 	for _, plugin := range required {
-		if _, err := pr.RunCommand(ctx, "gst-inspect-1.0", plugin); err != nil {
+		if _, err := pr.RunCommand(ctx, "gst-inspect-1.0", "--exists", plugin); err != nil {
 			missing = append(missing, plugin)
 		}
 	}
