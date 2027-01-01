@@ -7,17 +7,24 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"sync"
 	"time"
 
+	"github.com/U23205221-S/NiriCast/internal/pyenv"
 	"github.com/U23205221-S/NiriCast/internal/stream"
 )
 
 //go:embed gst_worker.py
 var defaultWorkerScript string
+
+// ErrorPythonMissing is the StartupError code for a host without a usable Python interpreter.
+const ErrorPythonMissing = "python_missing"
+
+const defaultPythonRetry = 5 * time.Second
 
 // Config defines parameters for the supervised Wayland/GStreamer media worker.
 type Config struct {
@@ -30,6 +37,10 @@ type Config struct {
 	AudioDevice  string
 	TokenFile    string
 	CustomScript string
+	// ResolvePython selects the interpreter; nil uses pyenv.Resolve, or python3 from PATH for a CustomScript.
+	ResolvePython func(ctx context.Context) (string, error)
+	// PythonRetry is the wait between interpreter lookups while none is usable (default 5s).
+	PythonRetry time.Duration
 }
 
 // Command is a JSON message sent from the Go supervisor to the media worker over stdin.
@@ -66,6 +77,8 @@ type Supervisor struct {
 	nodeID   uint32
 	pwFD     int
 	handlers []func(Event)
+
+	startupError string
 }
 
 // NewSupervisor creates a new media worker Supervisor.
@@ -76,7 +89,30 @@ func NewSupervisor(cfg Config) *Supervisor {
 	if cfg.Encoder == "" {
 		cfg.Encoder = stream.EncoderVAAPI
 	}
+	if cfg.ResolvePython == nil {
+		if cfg.CustomScript != "" {
+			cfg.ResolvePython = func(context.Context) (string, error) { return "python3", nil }
+		} else {
+			cfg.ResolvePython = func(ctx context.Context) (string, error) { return pyenv.Resolve(ctx, nil, nil) }
+		}
+	}
+	if cfg.PythonRetry <= 0 {
+		cfg.PythonRetry = defaultPythonRetry
+	}
 	return &Supervisor{cfg: cfg}
+}
+
+// StartupError returns a stable code while the worker cannot be launched, or "" otherwise.
+func (s *Supervisor) StartupError() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.startupError
+}
+
+func (s *Supervisor) setStartupError(code string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.startupError = code
 }
 
 // OnEvent registers a listener for worker events.
@@ -268,9 +304,32 @@ func (s *Supervisor) Send(cmd Command) error {
 
 func (s *Supervisor) superviseLoop(ctx context.Context, firstStart chan<- error) {
 	first := true
+	python := ""
 	for {
 		if ctx.Err() != nil {
 			return
+		}
+
+		if python == "" {
+			resolved, err := s.cfg.ResolvePython(ctx)
+			if err != nil {
+				if s.StartupError() == "" && ctx.Err() == nil {
+					log.Printf("media worker: %v; run 'niricast doctor' (retrying every %s)", err, s.cfg.PythonRetry)
+				}
+				s.setStartupError(ErrorPythonMissing)
+				// Report a successful start so the control panel stays up and can show the problem.
+				if first {
+					first = false
+					firstStart <- nil
+				}
+				select {
+				case <-ctx.Done():
+				case <-time.After(s.cfg.PythonRetry):
+				}
+				continue
+			}
+			python = resolved
+			s.setStartupError("")
 		}
 
 		script := s.cfg.CustomScript
@@ -278,7 +337,7 @@ func (s *Supervisor) superviseLoop(ctx context.Context, firstStart chan<- error)
 			script = defaultWorkerScript
 		}
 
-		cmd := exec.CommandContext(ctx, "python3", "-u", "-c", script)
+		cmd := exec.CommandContext(ctx, python, "-u", "-c", script)
 		if s.cfg.TokenFile != "" {
 			cmd.Env = append(os.Environ(), "NIRICAST_TOKEN_FILE="+s.cfg.TokenFile)
 		}

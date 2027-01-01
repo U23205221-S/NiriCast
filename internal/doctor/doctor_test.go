@@ -57,3 +57,27 @@ func TestDoctorRunFailureWhenMissingDependencies(t *testing.T) {
 		t.Fatalf("expected failures when binaries and plugins are missing")
 	}
 }
+
+func TestDoctorPythonFallsBackToSystemInterpreter(t *testing.T) {
+	const brew = "/home/linuxbrew/.linuxbrew/bin/python3"
+	for _, systemUsable := range []bool{true, false} {
+		probe := &doctor.Probe{
+			LookPath: func(string) (string, error) { return brew, nil },
+			RunCommand: func(_ context.Context, name string, _ ...string) ([]byte, error) {
+				if name == "python3" || name == brew || (name == "/usr/bin/python3" && !systemUsable) {
+					return nil, errors.New("No module named 'gi'")
+				}
+				return []byte("ok"), nil
+			},
+			FileExists: func(string) bool { return true },
+		}
+		report := doctor.FormatReport(doctor.Run(context.Background(), probe))
+		want := "[FAIL] python3-gobject"
+		if systemUsable {
+			want = "[OK] python3-gobject: GI + Gst + GstWebRTC available (/usr/bin/python3)"
+		}
+		if !strings.Contains(report, want) {
+			t.Fatalf("systemUsable=%v: expected %q in report:\n%s", systemUsable, want, report)
+		}
+	}
+}

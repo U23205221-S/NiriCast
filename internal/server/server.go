@@ -89,6 +89,7 @@ type StatusResponse struct {
 	PairedIP       string   `json:"paired_ip,omitempty"`
 	PairingPIN     string   `json:"pairing_pin,omitempty"`
 	TVAudioOnly    bool     `json:"tv_audio_only"`
+	WorkerError    string   `json:"worker_error,omitempty"`
 }
 
 // NiriTargetsResponse is returned by GET /api/niri/targets.
@@ -104,21 +105,21 @@ type failBucket struct {
 
 // Server coordinates Smart TV browser viewers, WebRTC signaling, and niri dynamic cast actions.
 type Server struct {
-	mu              sync.Mutex
-	opts            Options
-	pairingPIN      string
-	sessionToken    string
+	mu                 sync.Mutex
+	opts               Options
+	pairingPIN         string
+	sessionToken       string
 	pairedIP           string
 	pairFailures       map[string]*failBucket
 	globalPairFailures int
 	portalReady        bool
-	nodeID          uint32
-	castTarget      string
-	peerSeq         atomic.Uint64
-	peers           map[string]*WSConn
-	pendingOffers   map[string]bool
-	onProfileChange func(stream.Profile) error
-	onFPSChange     func(int) error
+	nodeID             uint32
+	castTarget         string
+	peerSeq            atomic.Uint64
+	peers              map[string]*WSConn
+	pendingOffers      map[string]bool
+	onProfileChange    func(stream.Profile) error
+	onFPSChange        func(int) error
 }
 
 // New constructs a Server and wires worker events to connected WebSocket peers.
@@ -476,6 +477,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	pairedIP := s.pairedIP
 	pairingPIN := s.pairingPIN
 	lanCtrl := s.opts.LAN
+	wrk := s.opts.Worker
 	s.mu.Unlock()
 
 	lanAvailable := lanCtrl != nil
@@ -501,6 +503,9 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	if isLoopbackRequest(r) {
 		resp.PairingPIN = pairingPIN
 		resp.PairedIP = pairedIP
+		if wrk != nil {
+			resp.WorkerError = wrk.StartupError()
+		}
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(resp)
