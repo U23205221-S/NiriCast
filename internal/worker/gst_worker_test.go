@@ -87,8 +87,9 @@ func TestRestartDelayBacksOffToMaximum(t *testing.T) {
 
 func TestSupervisorReportsPortalRejectionAndRepeatedCrashes(t *testing.T) {
 	for name, tt := range map[string]struct{ script, want string }{
-		"portal rejected": {`import json; print(json.dumps({"type": "error", "code": "portal_rejected"}), flush=True); input()`, ErrorPortalRejected},
-		"crash loop":      {`raise SystemExit(1)`, ErrorWorkerCrashed},
+		"portal rejected":   {`import json; print(json.dumps({"type": "error", "code": "portal_rejected"}), flush=True); input()`, ErrorPortalRejected},
+		"crash loop":        {`raise SystemExit(1)`, ErrorWorkerCrashed},
+		"crash after ready": {`import json; print(json.dumps({"type": "portal_ready", "node_id": 1}), flush=True)`, ErrorWorkerCrashed},
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -119,5 +120,33 @@ func TestSupervisorStartReportsCancellation(t *testing.T) {
 	}
 	if got := sup.StartupError(); got != "" {
 		t.Fatalf("StartupError() = %q, want empty after cancellation", got)
+	}
+}
+
+func TestPortalResetsAreNotCountedAsCrashes(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	sup := NewSupervisor(Config{
+		TokenFile:    t.TempDir() + "/token",
+		CustomScript: `import json; print(json.dumps({"type": "portal_ready", "node_id": 1}), flush=True); input()`,
+	})
+	ready := make(chan struct{}, 8)
+	sup.OnEvent(func(Event) { ready <- struct{}{} })
+	if err := sup.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer sup.Stop()
+	for i := 0; i <= crashedAfterExits; i++ {
+		select {
+		case <-ready:
+		case <-ctx.Done():
+			t.Fatal("worker did not restart after a portal reset")
+		}
+		if got := sup.StartupError(); got != "" {
+			t.Fatalf("StartupError() after %d resets = %q, want empty", i, got)
+		}
+		if err := sup.ResetPortal(); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

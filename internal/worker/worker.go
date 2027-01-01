@@ -27,7 +27,7 @@ const (
 	ErrorPythonMissing = "python_missing"
 	// ErrorPortalRejected means the screen share request was denied or returned no stream.
 	ErrorPortalRejected = "portal_rejected"
-	// ErrorWorkerCrashed means the worker keeps exiting before the portal is ready.
+	// ErrorWorkerCrashed means the worker keeps exiting shortly after it starts.
 	ErrorWorkerCrashed = "worker_crashed"
 )
 
@@ -95,6 +95,7 @@ type Supervisor struct {
 	onExit   []func()
 
 	startupError string
+	resetting    bool // the next exit was requested by ResetPortal
 }
 
 // NewSupervisor creates a new media worker Supervisor.
@@ -129,6 +130,15 @@ func (s *Supervisor) setStartupError(code string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.startupError = code
+}
+
+// clearStartupError removes code unless a different problem replaced it.
+func (s *Supervisor) clearStartupError(code string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.startupError == code {
+		s.startupError = ""
+	}
 }
 
 // OnEvent registers a listener for worker events.
@@ -250,6 +260,7 @@ func (s *Supervisor) ResetPortal() error {
 	s.pwFD = 0
 	s.startupError = ""
 	stdin := s.stdin
+	s.resetting = stdin != nil
 	s.mu.Unlock()
 
 	if stdin != nil {
@@ -362,9 +373,7 @@ func (s *Supervisor) superviseLoop(ctx context.Context, firstStart chan<- error)
 				continue
 			}
 			python = resolved
-			if s.StartupError() == ErrorPythonMissing {
-				s.setStartupError("")
-			}
+			s.clearStartupError(ErrorPythonMissing)
 		}
 
 		script := s.cfg.CustomScript
@@ -418,6 +427,8 @@ func (s *Supervisor) superviseLoop(ctx context.Context, firstStart chan<- error)
 		}
 
 		startedAt := time.Now()
+		// A worker that outlives quickExit has recovered, even while it waits for the portal permission.
+		recovered := time.AfterFunc(quickExit, func() { s.clearStartupError(ErrorWorkerCrashed) })
 		scanner := bufio.NewScanner(stdout)
 		scanner.Buffer(make([]byte, 64*1024), 1024*1024)
 		for scanner.Scan() {
@@ -432,17 +443,18 @@ func (s *Supervisor) superviseLoop(ctx context.Context, firstStart chan<- error)
 		if ctx.Err() != nil {
 			return
 		}
-		wasReady := s.handleExit()
+		recovered.Stop()
+		requested := s.handleExit()
 
 		delay := minRestartDelay
-		if time.Since(startedAt) >= quickExit {
+		if requested || time.Since(startedAt) >= quickExit {
 			quickExits = 0
 		} else {
 			quickExits++
 			delay = restartDelay(quickExits)
 			// The interpreter may have been removed or upgraded, so look it up again.
 			python = ""
-			if !wasReady && quickExits >= crashedAfterExits {
+			if quickExits >= crashedAfterExits {
 				s.setStartupError(ErrorWorkerCrashed)
 			}
 		}
@@ -462,10 +474,12 @@ func restartDelay(quickExits int) time.Duration {
 	return min(delay, maxRestartDelay)
 }
 
-// handleExit forgets the portal session owned by the finished process and reports whether it was ready.
+// handleExit forgets the portal session owned by the finished process and reports whether
+// ResetPortal requested the exit.
 func (s *Supervisor) handleExit() bool {
 	s.mu.Lock()
-	wasReady := s.nodeID != 0
+	requested := s.resetting
+	s.resetting = false
 	s.stdin = nil
 	s.nodeID = 0
 	s.pwFD = 0
@@ -475,7 +489,7 @@ func (s *Supervisor) handleExit() bool {
 	for _, fn := range callbacks {
 		fn()
 	}
-	return wasReady
+	return requested
 }
 
 func (s *Supervisor) handleEvent(ev Event) {
@@ -483,7 +497,9 @@ func (s *Supervisor) handleEvent(ev Event) {
 	if ev.Type == "portal_ready" {
 		s.nodeID = ev.NodeID
 		s.pwFD = ev.PipeWireFD
-		s.startupError = ""
+		if s.startupError != ErrorWorkerCrashed {
+			s.startupError = ""
+		}
 	}
 	if ev.Code == ErrorPortalRejected {
 		s.startupError = ErrorPortalRejected

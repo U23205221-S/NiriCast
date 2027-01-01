@@ -82,6 +82,12 @@ func TestSecondViewerTakesOverAndFirstResumesWhenItLeaves(t *testing.T) {
 	expectMessage(t, laptop, laptopReader, "offer")
 	expectMessage(t, tv, tvReader, "replaced")
 
+	// A replaced viewer that reconnects must wait instead of evicting the one that is playing.
+	idle, idleReader := dialRawWS(t, url)
+	_ = writeMaskedClientFrame(idle, 0x1, []byte(`{"type":"standby"}`))
+	expectMessage(t, idle, idleReader, "replaced")
+	_ = idle.Close()
+
 	// A settings change must renegotiate only the viewer that is playing.
 	res, err := http.Post(url+"/api/fps", "application/json", strings.NewReader(`{"fps":30}`))
 	if err != nil || res.StatusCode != http.StatusOK {
@@ -115,4 +121,12 @@ func TestStatusReportsBitrateFromOptions(t *testing.T) {
 	if !strings.Contains(rec.Body.String(), `"custom_bitrate_kbps":9000`) {
 		t.Fatalf("status = %s", rec.Body.String())
 	}
+}
+
+func TestStandbyViewerPlaysWhenNobodyElseIs(t *testing.T) {
+	_, url := startViewerServer(t)
+	tv, tvReader := dialRawWS(t, url)
+	defer tv.Close()
+	_ = writeMaskedClientFrame(tv, 0x1, []byte(`{"type":"standby"}`))
+	expectMessage(t, tv, tvReader, "offer")
 }

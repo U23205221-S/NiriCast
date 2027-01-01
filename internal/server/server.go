@@ -666,8 +666,23 @@ func (s *Server) renegotiateActivePeer() {
 	ready := s.portalReady
 	s.mu.Unlock()
 
-	if ready && wrk != nil && peerID != "" {
-		_ = wrk.Send(worker.Command{Type: "create_offer", PeerID: peerID})
+	if ready && peerID != "" {
+		s.offerTo(peerID, wrk)
+	}
+}
+
+// offerTo starts a session for peerID, undoing it if the viewer left before the request was sent:
+// its own stop_peer may have reached the worker first.
+func (s *Server) offerTo(peerID string, wrk *worker.Supervisor) {
+	if wrk == nil {
+		return
+	}
+	_ = wrk.Send(worker.Command{Type: "create_offer", PeerID: peerID})
+	s.mu.Lock()
+	_, connected := s.peers[peerID]
+	s.mu.Unlock()
+	if !connected {
+		_ = wrk.Send(worker.Command{Type: "stop_peer", PeerID: peerID})
 	}
 }
 
@@ -681,6 +696,15 @@ func (s *Server) newestPeerLocked() string {
 		}
 	}
 	return newest
+}
+
+var replacedMessage = []byte(`{"type":"replaced"}`)
+
+// isIdle reports whether no viewer is playing.
+func (s *Server) isIdle() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.activePeer == ""
 }
 
 // activatePeer makes peerID the playing viewer. The worker streams to one peer at a time, so the
@@ -700,7 +724,7 @@ func (s *Server) activatePeer(peerID string) bool {
 	s.mu.Unlock()
 
 	if replaced != nil {
-		_ = replaced.WriteText([]byte(`{"type":"replaced"}`))
+		_ = replaced.WriteText(replacedMessage)
 	}
 	return ready
 }
@@ -712,8 +736,12 @@ func (s *Server) removePeer(peerID string, wrk *worker.Supervisor) {
 	delete(s.pendingOffers, peerID)
 	next := ""
 	if s.activePeer == peerID {
-		s.activePeer = ""
 		next = s.newestPeerLocked()
+		s.activePeer = next
+		if next != "" && !s.portalReady {
+			s.pendingOffers[next] = true
+			next = ""
+		}
 	}
 	s.mu.Unlock()
 
@@ -721,7 +749,7 @@ func (s *Server) removePeer(peerID string, wrk *worker.Supervisor) {
 		_ = wrk.Send(worker.Command{Type: "stop_peer", PeerID: peerID})
 	}
 	if next != "" {
-		s.dispatchPeerCommand(worker.Command{Type: "create_offer", PeerID: next}, wrk)
+		s.offerTo(next, wrk)
 	}
 }
 
@@ -1258,6 +1286,13 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 		switch incoming.Type {
 		case "create_offer":
 			safeCmd = worker.Command{Type: "create_offer", PeerID: peerID}
+		case "standby":
+			// A replaced viewer that reconnects waits for its turn instead of taking the stream back.
+			if !s.isIdle() {
+				_ = ws.WriteText(replacedMessage)
+				continue
+			}
+			safeCmd = worker.Command{Type: "create_offer", PeerID: peerID}
 		case "answer":
 			safeCmd = worker.Command{Type: "answer", PeerID: peerID, SDP: incoming.SDP}
 		case "ice":
@@ -1308,10 +1343,8 @@ func (s *Server) handleWorkerEvent(ev worker.Event) {
 	wrk := s.opts.Worker
 	s.mu.Unlock()
 
-	if wrk != nil {
-		for _, pid := range pending {
-			_ = wrk.Send(worker.Command{Type: "create_offer", PeerID: pid})
-		}
+	for _, pid := range pending {
+		s.offerTo(pid, wrk)
 	}
 
 	if peer != nil {
