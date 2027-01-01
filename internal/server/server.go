@@ -56,6 +56,7 @@ func generateSessionToken() (string, error) {
 type Options struct {
 	ViewerHTML      []byte
 	ControlHTML     []byte
+	IconSVG         []byte
 	LANURLs         []string
 	Encoder         stream.EncoderType
 	Profile         stream.Profile
@@ -69,6 +70,7 @@ type Options struct {
 	Worker          *worker.Supervisor
 	OnProfileChange func(stream.Profile) error
 	OnFPSChange     func(int) error
+	OnQuit          func() // stops the daemon; it must return without waiting for the shutdown
 	WSPingInterval  time.Duration
 	WSPongTimeout   time.Duration
 }
@@ -181,6 +183,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/lan", s.requireLoopback(s.requireSameOrigin(s.handleLAN)))
 	mux.HandleFunc("/api/unpair", s.requireLoopback(s.requireSameOrigin(s.handleUnpair)))
 	mux.HandleFunc("/api/qr.svg", s.requireLoopback(s.handleQR))
+	mux.HandleFunc("/api/quit", s.requireLoopback(s.requireSameOrigin(s.handleQuit)))
 	return withSecurityHeaders(s.requireSafeLoopbackHost(mux))
 }
 
@@ -205,6 +208,7 @@ func withSecurityHeaders(next http.Handler) http.Handler {
 
 func (s *Server) registerViewerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/", s.requireAllowedOriginIP(s.handleIndex))
+	mux.HandleFunc("/niricast.svg", s.requireAllowedOriginIP(s.handleIcon))
 	mux.HandleFunc("/api/pair", s.requireAllowedOriginIP(s.requireSameOrigin(s.handlePair)))
 	mux.HandleFunc("/ws", s.requireAllowedOriginIP(s.requireSameOrigin(s.requirePaired(s.handleWS))))
 	mux.HandleFunc("/api/status", s.requireAllowedOriginIP(s.requirePaired(s.handleStatus)))
@@ -455,6 +459,26 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	_, _ = w.Write(s.opts.ViewerHTML)
+}
+
+func (s *Server) handleIcon(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "image/svg+xml")
+	_, _ = w.Write(s.opts.IconSVG)
+}
+
+// handleQuit stops the daemon from the panel, which is the only way when it has no terminal.
+func (s *Server) handleQuit(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if s.opts.OnQuit == nil {
+		http.Error(w, "quit is not available", http.StatusNotImplemented)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write([]byte("{}\n"))
+	s.opts.OnQuit()
 }
 
 func (s *Server) handleControl(w http.ResponseWriter, r *http.Request) {

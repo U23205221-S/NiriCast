@@ -208,3 +208,23 @@ func TestViewerHTMLTranslatesEveryMessage(t *testing.T) {
 		t.Errorf("viewer script is not ES5: %q", m)
 	}
 }
+
+func TestControlHTMLCanQuit(t *testing.T) {
+	html := string(web.ControlHTML())
+	for _, want := range []string{`id="btn-quit"`, `"/api/quit"`, `id="stopped"`, `data-i18n="quit"`} {
+		if !strings.Contains(html, want) {
+			t.Errorf("control panel is missing %s", want)
+		}
+	}
+}
+
+func TestPagesUseTheAppIcon(t *testing.T) {
+	if !strings.HasPrefix(string(web.IconSVG()), "<svg ") {
+		t.Fatal("the icon is not an SVG")
+	}
+	for name, html := range map[string][]byte{"control": web.ControlHTML(), "viewer": web.ViewerHTML()} {
+		if !strings.Contains(string(html), `<link rel="icon" type="image/svg+xml" href="/niricast.svg">`) {
+			t.Errorf("%s does not link the icon", name)
+		}
+	}
+}

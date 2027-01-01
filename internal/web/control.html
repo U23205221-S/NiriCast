@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>NiriCast Control Panel</title>
+  <link rel="icon" type="image/svg+xml" href="/niricast.svg">
   <!-- Design direction: gentle-ai / Gentleman Cute rose-obsidian palette -->
   <style>
     :root {
@@ -54,6 +55,20 @@
 
     [hidden] {
       display: none !important;
+    }
+
+    .stopped {
+      min-height: 80dvh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      text-align: center;
+    }
+
+    .stopped p {
+      color: var(--muted);
     }
 
     header {
@@ -744,7 +759,12 @@
   </style>
 </head>
 <body>
-  <div class="shell">
+  <main id="stopped" class="stopped" role="status" hidden>
+    <h1 data-i18n="stoppedTitle">NiriCast is closed</h1>
+    <p data-i18n="stoppedText">Close this tab. To cast again, open NiriCast from your app launcher.</p>
+  </main>
+
+  <div id="shell" class="shell">
     <header>
       <div class="brand">
         <h1 data-i18n="brandTitle">NiriCast Studio Control</h1>
@@ -758,6 +778,7 @@
           <button id="btn-lang-en" class="lang-btn" type="button" aria-pressed="true">EN</button>
           <button id="btn-lang-es" class="lang-btn" type="button" aria-pressed="false">ES</button>
         </div>
+        <button id="btn-quit" class="mini-btn" type="button" data-i18n="quit">Quit</button>
       </div>
     </header>
 
@@ -1099,6 +1120,11 @@
       const I18N = {
         en: {
           brandTitle: "NiriCast Studio Control",
+          quit: "Quit",
+          quitConfirm: "A TV is connected. Quit NiriCast and stop casting?",
+          stoppedTitle: "NiriCast is closed",
+          stoppedText: "Close this tab. To cast again, open NiriCast from your app launcher.",
+          errQuit: "Could not quit NiriCast",
           brandSubtitle: "Manage Niri screen-cast target, quality profile, frame rate, and Smart TV pairing.",
           stepPortal: "Approve Niri screen portal",
           stepTV: "Scan QR or enter PIN on Smart TV",
@@ -1212,6 +1238,11 @@
         },
         es: {
           brandTitle: "Panel de Control NiriCast",
+          quit: "Salir",
+          quitConfirm: "Hay un TV conectado. ¿Salir de NiriCast y detener la transmisión?",
+          stoppedTitle: "NiriCast está cerrado",
+          stoppedText: "Cierra esta pestaña. Para volver a transmitir, abre NiriCast desde tu lanzador de aplicaciones.",
+          errQuit: "No se pudo salir de NiriCast",
           brandSubtitle: "Gestiona la fuente de Niri, perfil de calidad, FPS, audio y vinculación con el Smart TV.",
           stepPortal: "Aprobar permiso de pantalla en Niri",
           stepTV: "Escanear QR o ingresar PIN en el Smart TV",
@@ -1749,7 +1780,19 @@
       applyLang(currentLang);
       // Load the status first: the source list highlights the cast target it reports.
       fetchStatus().then(fetchTargets);
-      setInterval(fetchStatus, 3000);
+      const statusTimer = setInterval(fetchStatus, 3000);
+
+      document.getElementById("btn-quit").addEventListener("click", function () {
+        const viewers = lastStatusData ? Number(lastStatusData.connected_peers || 0) : 0;
+        if (viewers > 0 && !window.confirm(t("quitConfirm"))) return;
+        requestJSON("/api/quit", {})
+          .then(function () {
+            clearInterval(statusTimer);
+            document.getElementById("shell").hidden = true;
+            document.getElementById("stopped").hidden = false;
+          })
+          .catch(function (err) { showActionError("errQuit", err); });
+      });
     })();
   </script>
 </body>

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"log"
@@ -101,8 +102,17 @@ func main() {
 
 	// Claim the port before touching the portal, so a second instance exits without opening a capture.
 	localAddr := fmt.Sprintf("127.0.0.1:%d", *port)
+	controlURL := fmt.Sprintf("http://%s/control", localAddr)
 	localListener, err := net.Listen("tcp", localAddr)
 	if err != nil {
+		// Launching the app again must bring back its panel instead of failing without a visible error.
+		if *openControl && isNiriCast(localAddr) {
+			if err := openBrowser(controlURL); err != nil {
+				log.Fatalf("open control panel: %v", err)
+			}
+			fmt.Printf("niricast is already running: %s\n", controlURL)
+			return
+		}
 		log.Fatalf("localhost server: %v (is niricast already running?)", err)
 	}
 
@@ -152,6 +162,7 @@ func main() {
 	srv := server.New(server.Options{
 		ViewerHTML:  web.ViewerHTML(),
 		ControlHTML: web.ControlHTML(),
+		IconSVG:     web.IconSVG(),
 		LANURLs:     lanURLs,
 		Encoder:     encoder,
 		Profile:     profile,
@@ -163,6 +174,7 @@ func main() {
 		Audio:       audioCtrl,
 		Niri:        niriCtrl,
 		Worker:      sup,
+		OnQuit:      stop,
 	})
 	// Start the worker after the server subscribed, so a fast portal_ready event is never missed.
 	if err := sup.Start(ctx); err != nil {
@@ -200,7 +212,6 @@ func main() {
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
-	controlURL := fmt.Sprintf("http://127.0.0.1:%d/control", *port)
 	fmt.Printf("niricast: encoder=%s profile=%s fps=%d\n", encoder, profile, *fpsFlag)
 	fmt.Printf("Laptop Control Panel (localhost only): %s\n", controlURL)
 	if lanCtrl != nil {
@@ -219,7 +230,9 @@ func main() {
 	if *openControl {
 		go func() {
 			time.Sleep(300 * time.Millisecond)
-			_ = exec.Command("xdg-open", controlURL).Start()
+			if err := openBrowser(controlURL); err != nil {
+				log.Printf("warning: open control panel: %v", err)
+			}
 		}()
 	}
 
@@ -237,6 +250,28 @@ func main() {
 		stop()
 		log.Fatalf("localhost server: %v", err)
 	}
+}
+
+func openBrowser(url string) error {
+	return exec.Command("xdg-open", url).Start()
+}
+
+// isNiriCast reports whether the server at addr is another running instance.
+func isNiriCast(addr string) bool {
+	client := http.Client{Timeout: 2 * time.Second}
+	resp, err := client.Get("http://" + addr + "/api/status")
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	var status struct {
+		Encoder     *string `json:"encoder"`
+		PortalReady *bool   `json:"portal_ready"`
+	}
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(resp.Body).Decode(&status) != nil {
+		return false
+	}
+	return status.Encoder != nil && status.PortalReady != nil
 }
 
 // joinInstances registers this process as a running instance and reports whether it is the only one.

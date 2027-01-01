@@ -69,6 +69,8 @@ niricast --open-control  # start the daemon and open http://127.0.0.1:3131/contr
 1. In the system screen-share prompt, select **`niri Dynamic Cast Target`** (saved automatically to `~/.config/niricast/restore_token` for future runs).
 2. Scan the QR code in `http://127.0.0.1:3131/control` for zero-typing pairing, or open the printed `http://<laptop-ip>:3131` URL in your Smart TV browser and enter the 4-digit session PIN.
 
+You can also start **NiriCast** from your app launcher. It runs without a terminal: open it again to get the control panel back, and click **Quit** in the panel to stop it.
+
 ---
 
 ## Features
@@ -109,7 +111,7 @@ Switch profiles or frame rate anytime from `/control` or CLI flags (`--profile`,
 | `--encoder` | `auto` | Force `vah264enc`, `nvh264enc`, or `x264enc` |
 | `--bitrate` | `0` | Override video bitrate in kbps (`0` uses the profile/FPS default) |
 | `--max-height` | `0` | Cap the video height at `720` or `1080` (`0` keeps the native resolution) |
-| `--open-control` | `false` | Open `http://127.0.0.1:3131/control` in the default browser on startup |
+| `--open-control` | `false` | Open `http://127.0.0.1:3131/control` in the default browser on startup. If NiriCast is already running on that port, open its panel and exit |
 | `--reset-portal` | `false` | Clear `~/.config/niricast/restore_token` and re-open the portal source picker |
 
 Subcommands:

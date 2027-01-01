@@ -43,6 +43,7 @@
 
             postInstall = ''
               install -Dm644 packaging/niricast.desktop $out/share/applications/niricast.desktop
+              install -Dm644 internal/web/niricast.svg $out/share/icons/hicolor/scalable/apps/niricast.svg
               install -Dm644 LICENSE $out/share/licenses/niricast/LICENSE
 
               wrapProgram $out/bin/niricast \

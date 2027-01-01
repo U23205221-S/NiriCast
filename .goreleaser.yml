@@ -32,6 +32,9 @@ archives:
       - LICENSE
       - TRADEMARKS.md
       - packaging/niricast.desktop
+      - src: internal/web/niricast.svg
+        dst: packaging
+        strip_parent: true
 
 checksum:
   name_template: "checksums.txt"
@@ -52,6 +55,8 @@ nfpms:
     contents:
       - src: packaging/niricast.desktop
         dst: /usr/share/applications/niricast.desktop
+      - src: internal/web/niricast.svg
+        dst: /usr/share/icons/hicolor/scalable/apps/niricast.svg
       - src: LICENSE
         dst: /usr/share/licenses/niricast/LICENSE
       - src: TRADEMARKS.md
