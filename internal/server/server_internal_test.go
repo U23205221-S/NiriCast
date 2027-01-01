@@ -217,3 +217,35 @@ for line in sys.stdin:
 		t.Fatal("timed out waiting for sanitized create_offer")
 	}
 }
+
+func TestLateOfferNeverEvictsTheActiveViewer(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	sup := worker.NewSupervisor(worker.Config{CustomScript: `
+import sys, json
+print(json.dumps({"type": "portal_ready", "node_id": 5}), flush=True)
+for line in sys.stdin:
+    msg = json.loads(line)
+    print(json.dumps({"type": "offer", "peer_id": msg["peer_id"]}), flush=True)
+`})
+	srv := New(Options{Worker: sup})
+	events := make(chan worker.Event, 4)
+	sup.OnEvent(func(ev worker.Event) { events <- ev })
+	if err := sup.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer sup.Stop()
+	<-events // portal_ready
+
+	srv.activatePeer("tv-3")
+	srv.offerTo("tv-2", sup) // promoted earlier, but tv-3 took over before the offer was sent
+	srv.offerTo("tv-3", sup)
+	select {
+	case ev := <-events:
+		if ev.PeerID != "tv-3" {
+			t.Fatalf("offer went to %q, want only tv-3", ev.PeerID)
+		}
+	case <-ctx.Done():
+		t.Fatal("no offer for the active viewer")
+	}
+}

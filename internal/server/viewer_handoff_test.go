@@ -130,3 +130,18 @@ func TestStandbyViewerPlaysWhenNobodyElseIs(t *testing.T) {
 	_ = writeMaskedClientFrame(tv, 0x1, []byte(`{"type":"standby"}`))
 	expectMessage(t, tv, tvReader, "offer")
 }
+
+func TestPromotedViewerMayStillSendStandby(t *testing.T) {
+	_, url := startViewerServer(t)
+	tv, tvReader := dialRawWS(t, url)
+	_ = writeMaskedClientFrame(tv, 0x1, []byte(`{"type":"create_offer"}`))
+	expectMessage(t, tv, tvReader, "offer")
+
+	// The second viewer is promoted after connecting but before its first message arrives.
+	next, nextReader := dialRawWS(t, url)
+	defer next.Close()
+	_ = tv.Close()
+	expectMessage(t, next, nextReader, "offer")
+	_ = writeMaskedClientFrame(next, 0x1, []byte(`{"type":"standby"}`))
+	expectMessage(t, next, nextReader, "offer")
+}

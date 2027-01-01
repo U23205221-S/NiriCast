@@ -107,6 +107,7 @@ type failBucket struct {
 
 // Server coordinates Smart TV browser viewers, WebRTC signaling, and niri dynamic cast actions.
 type Server struct {
+	offerMu            sync.Mutex // serializes worker sessions; take it before mu
 	mu                 sync.Mutex
 	opts               Options
 	pairingPIN         string
@@ -662,6 +663,7 @@ func (s *Server) renegotiateActivePeer() {
 	peerID := s.activePeer
 	if peerID == "" {
 		peerID = s.newestPeerLocked()
+		s.activePeer = peerID
 	}
 	ready := s.portalReady
 	s.mu.Unlock()
@@ -671,18 +673,20 @@ func (s *Server) renegotiateActivePeer() {
 	}
 }
 
-// offerTo starts a session for peerID, undoing it if the viewer left before the request was sent:
-// its own stop_peer may have reached the worker first.
+// offerTo starts a session for peerID if it is still the playing viewer. Checking and sending under
+// offerMu keeps the worker in step with activePeer: a late offer can never evict a newer viewer, and
+// a viewer that left is always stopped last.
 func (s *Server) offerTo(peerID string, wrk *worker.Supervisor) {
 	if wrk == nil {
 		return
 	}
-	_ = wrk.Send(worker.Command{Type: "create_offer", PeerID: peerID})
+	s.offerMu.Lock()
+	defer s.offerMu.Unlock()
 	s.mu.Lock()
-	_, connected := s.peers[peerID]
+	active := s.activePeer == peerID
 	s.mu.Unlock()
-	if !connected {
-		_ = wrk.Send(worker.Command{Type: "stop_peer", PeerID: peerID})
+	if active {
+		_ = wrk.Send(worker.Command{Type: "create_offer", PeerID: peerID})
 	}
 }
 
@@ -700,11 +704,11 @@ func (s *Server) newestPeerLocked() string {
 
 var replacedMessage = []byte(`{"type":"replaced"}`)
 
-// isIdle reports whether no viewer is playing.
-func (s *Server) isIdle() bool {
+// canPlay reports whether peerID may stream without taking over from another viewer.
+func (s *Server) canPlay(peerID string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.activePeer == ""
+	return s.activePeer == "" || s.activePeer == peerID
 }
 
 // activatePeer makes peerID the playing viewer. The worker streams to one peer at a time, so the
@@ -746,7 +750,9 @@ func (s *Server) removePeer(peerID string, wrk *worker.Supervisor) {
 	s.mu.Unlock()
 
 	if wrk != nil {
+		s.offerMu.Lock()
 		_ = wrk.Send(worker.Command{Type: "stop_peer", PeerID: peerID})
+		s.offerMu.Unlock()
 	}
 	if next != "" {
 		s.offerTo(next, wrk)
@@ -1288,7 +1294,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 			safeCmd = worker.Command{Type: "create_offer", PeerID: peerID}
 		case "standby":
 			// A replaced viewer that reconnects waits for its turn instead of taking the stream back.
-			if !s.isIdle() {
+			if !s.canPlay(peerID) {
 				_ = ws.WriteText(replacedMessage)
 				continue
 			}
@@ -1319,8 +1325,12 @@ func (s *Server) dispatchPeerCommand(msg worker.Command, wrk *worker.Supervisor)
 		return false
 	}
 
-	if safe.Type == "create_offer" && !s.activatePeer(safe.PeerID) {
-		return false
+	if safe.Type == "create_offer" {
+		if !s.activatePeer(safe.PeerID) {
+			return false
+		}
+		s.offerTo(safe.PeerID, wrk)
+		return true
 	}
 	if wrk != nil {
 		_ = wrk.Send(safe)
