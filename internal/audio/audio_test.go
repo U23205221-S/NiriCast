@@ -127,3 +127,22 @@ func TestControllerEnableAndDisableWithEasyEffectsSink(t *testing.T) {
 		t.Errorf("should not create module-null-sink when easyeffects_sink is active:\n%s", all)
 	}
 }
+
+func TestRemoveStaleSinkUnloadsOnlyNiriCastModules(t *testing.T) {
+	var unloaded []string
+	ctrl := audio.NewController(func(_ context.Context, args ...string) ([]byte, error) {
+		if args[0] == "unload-module" {
+			unloaded = append(unloaded, args[1])
+			return nil, nil
+		}
+		return []byte("7\tmodule-null-sink\tsink_name=other\n" +
+			"8\tmodule-null-sink\tsink_name=niricast_tv sink_properties=device.description=NiriCast_TV\n" +
+			"9\tmodule-loopback\tsource=niricast_tv.monitor\n"), nil
+	})
+	if err := ctrl.RemoveStaleSink(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(unloaded, ",") != "8" {
+		t.Fatalf("unloaded modules = %v, want [8]", unloaded)
+	}
+}

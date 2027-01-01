@@ -108,6 +108,7 @@ Switch profiles or frame rate anytime from `/control` or CLI flags (`--profile`,
 | `--fps` | `60` | Target framerate (`30` for 30 Hz TVs or `60` for 60 Hz TVs) |
 | `--encoder` | `auto` | Force `vah264enc`, `nvh264enc`, or `x264enc` |
 | `--bitrate` | `0` | Override video bitrate in kbps (`0` uses the profile/FPS default) |
+| `--max-height` | `0` | Cap the video height at `720` or `1080` (`0` keeps the native resolution) |
 | `--open-control` | `false` | Open `http://127.0.0.1:3131/control` in the default browser on startup |
 | `--reset-portal` | `false` | Clear `~/.config/niricast/restore_token` and re-open the portal source picker |
 
@@ -126,7 +127,7 @@ Subcommands:
 | **Extended TV (`Virtual-1`) unavailable** | Load `vkms`: `sudo modprobe vkms` (persist with `echo vkms \| sudo tee /etc/modules-load.d/vkms.conf`). |
 | **Dynamic window/monitor switching does not change stream** | Run `niricast --reset-portal` (or click **Re-pick Portal Source** in `/control`) and select **`niri Dynamic Cast Target`**. |
 | **High latency or frame drops on TV** | Switch to `gaming` or lower **Bitrate (Live)** to `10M`/`6M` in `/control`, enable **Game Mode** on the TV, use 5 GHz Wi-Fi, or cap **Max Resolution** to `1080p`/`720p` (inspect `buf ms`, `dec ms`, and `drop` in the TV HUD). |
-| **Missing GStreamer/portal dependencies** | Run `niricast doctor` to see exact missing packages for Arch, Fedora, or Debian/Ubuntu. |
+| **Missing GStreamer/portal dependencies** | Run `niricast doctor` to see the install command for Arch, Fedora, Debian/Ubuntu, openSUSE, or Void. |
 
 ---
 

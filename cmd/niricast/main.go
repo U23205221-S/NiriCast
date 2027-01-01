@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -52,12 +53,17 @@ func main() {
 	fpsFlag := flag.Int("fps", 60, "target framerate: 30 (for 30 Hz TVs) or 60")
 	encoderFlag := flag.String("encoder", "auto", "encoder: auto, vah264enc, nvh264enc or x264enc")
 	bitrate := flag.Int("bitrate", 0, "video bitrate in kbps (0 uses the profile default)")
+	maxHeight := flag.Int("max-height", 0, "maximum video height: 720, 1080, or 0 for the native resolution")
 	openControl := flag.Bool("open-control", false, "open the laptop control panel in the default browser on startup")
 	resetPortal := flag.Bool("reset-portal", false, "clear saved ScreenCast portal token and re-open the source picker")
 	flag.Parse()
 
 	if *fpsFlag != 30 && *fpsFlag != 60 {
 		log.Fatalf("invalid --fps %d (use 30 or 60)", *fpsFlag)
+	}
+
+	if *maxHeight != 0 && *maxHeight != 720 && *maxHeight != 1080 {
+		log.Fatalf("invalid --max-height %d (use 0, 720 or 1080)", *maxHeight)
 	}
 
 	profile := stream.Profile(*profileFlag)
@@ -92,11 +98,19 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), signals...)
 	defer stop()
 
+	// Claim the port before touching the portal, so a second instance exits without opening a capture.
+	localAddr := fmt.Sprintf("127.0.0.1:%d", *port)
+	localListener, err := net.Listen("tcp", localAddr)
+	if err != nil {
+		log.Fatalf("localhost server: %v (is niricast already running?)", err)
+	}
+
 	sup := worker.NewSupervisor(worker.Config{
 		Profile:     profile,
 		Encoder:     encoder,
 		FPS:         *fpsFlag,
 		BitrateKbps: *bitrate,
+		MaxHeight:   *maxHeight,
 		EnableAudio: profile == stream.ProfileCinema,
 	})
 	if *resetPortal {
@@ -121,6 +135,9 @@ func main() {
 	}
 
 	audioCtrl := audio.NewController(nil)
+	if err := audioCtrl.RemoveStaleSink(ctx); err != nil {
+		log.Printf("warning: %v", err)
+	}
 	defer func() {
 		_ = audioCtrl.DisableTVOnly(context.Background())
 	}()
@@ -134,6 +151,7 @@ func main() {
 		Profile:     profile,
 		FPS:         *fpsFlag,
 		BitrateKbps: *bitrate,
+		MaxHeight:   *maxHeight,
 		PairingPIN:  pairingPIN,
 		LAN:         lanCtrl,
 		Audio:       audioCtrl,
@@ -171,7 +189,7 @@ func main() {
 
 	// Localhost-only server for the laptop control panel and Niri dynamic cast APIs.
 	localSrv := &http.Server{
-		Addr:              fmt.Sprintf("127.0.0.1:%d", *port),
+		Addr:              localAddr,
 		Handler:           srv.Handler(),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
@@ -209,7 +227,7 @@ func main() {
 		}
 	}()
 
-	if err := localSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+	if err := localSrv.Serve(localListener); err != nil && err != http.ErrServerClosed {
 		stop()
 		log.Fatalf("localhost server: %v", err)
 	}

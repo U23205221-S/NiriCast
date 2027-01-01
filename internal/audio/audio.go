@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -56,6 +57,31 @@ func (c *Controller) Enabled() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.enabled
+}
+
+// RemoveStaleSink unloads virtual TV sinks left behind by an instance that was killed before it could
+// restore audio; otherwise sound keeps going to a sink nobody hears. Call it only when no other
+// instance is running.
+func (c *Controller) RemoveStaleSink(ctx context.Context) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.enabled {
+		return nil
+	}
+	out, err := c.run(ctx, "list", "short", "modules")
+	if err != nil {
+		return fmt.Errorf("list audio modules: %w", err)
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 3 || fields[1] != "module-null-sink" || !slices.Contains(fields[2:], "sink_name="+TVSinkName) {
+			continue
+		}
+		if out, err := c.run(ctx, "unload-module", fields[0]); err != nil {
+			return fmt.Errorf("unload stale TV audio sink: %w (%s)", err, strings.TrimSpace(string(out)))
+		}
+	}
+	return nil
 }
 
 // EnableTVOnly routes system audio exclusively to the Smart TV monitor source and silences
