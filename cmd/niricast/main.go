@@ -111,6 +111,11 @@ func main() {
 				log.Fatalf("open control panel: %v", err)
 			}
 			fmt.Printf("niricast is already running: %s\n", controlURL)
+			flag.Visit(func(f *flag.Flag) {
+				if f.Name != "port" && f.Name != "open-control" {
+					fmt.Fprintf(os.Stderr, "warning: --%s was ignored; quit the running instance first to apply it\n", f.Name)
+				}
+			})
 			return
 		}
 		log.Fatalf("localhost server: %v (is niricast already running?)", err)

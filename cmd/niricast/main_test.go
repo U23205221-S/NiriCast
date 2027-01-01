@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/U23205221-S/NiriCast/internal/server"
 )
 
 func TestJoinInstancesIsAloneOnlyWhenNobodyElseRuns(t *testing.T) {
@@ -71,5 +73,13 @@ func TestIsNiriCastRecognizesOnlyAnotherInstance(t *testing.T) {
 	closed.Close()
 	if isNiriCast(addr) {
 		t.Fatal("nothing listens there")
+	}
+}
+
+func TestIsNiriCastRecognizesTheRealServer(t *testing.T) {
+	ts := httptest.NewServer(server.New(server.Options{PairingPIN: "4829"}).Handler())
+	defer ts.Close()
+	if !isNiriCast(strings.TrimPrefix(ts.URL, "http://")) {
+		t.Fatal("a running instance that asks for a PIN was not recognized")
 	}
 }
