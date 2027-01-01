@@ -10,11 +10,11 @@ import (
 
 func TestDetectPrimaryLANIP(t *testing.T) {
 	tests := []struct {
-		name       string
-		routeIP    net.IP
-		routeErr   error
-		ifaces     []netinfo.Interface
-		want       string
+		name     string
+		routeIP  net.IP
+		routeErr error
+		ifaces   []netinfo.Interface
+		want     string
 	}{
 		{
 			name:    "returns single active LAN IP from default route and ignores Tailscale and DOWN Docker bridges",

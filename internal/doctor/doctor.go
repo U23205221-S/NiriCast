@@ -113,7 +113,7 @@ var packageManagers = []packages{
 		binary: "dnf", install: "sudo dnf install",
 		python:  "python3-gobject gstreamer1-plugins-bad-free",
 		plugins: "gstreamer1 gstreamer1-plugins-base gstreamer1-plugins-good gstreamer1-plugins-bad-free pipewire-gstreamer libnice-gstreamer1",
-		encoder: "gstreamer1-plugins-bad-free gstreamer1-plugins-ugly (the second one needs RPM Fusion)",
+		encoder: "gstreamer1-plugins-bad-free gstreamer1-plugins-ugly  # needs RPM Fusion",
 	},
 	{
 		binary: "apt-get", install: "sudo apt-get install",
