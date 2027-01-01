@@ -136,9 +136,10 @@ func main() {
 	}
 
 	audioCtrl := audio.NewController(nil)
-	// Another instance may be running on a different port and using its sink, so only the lock holder cleans up.
-	if lock, ok := acquireInstanceLock(filepath.Join(os.Getenv("XDG_RUNTIME_DIR"), "niricast.lock")); ok {
-		defer lock.Close()
+	// An instance on another port may be using its sink, so clean up only when this is the only one.
+	lock, alone := joinInstances(filepath.Join(os.Getenv("XDG_RUNTIME_DIR"), "niricast.lock"))
+	defer lock.Close()
+	if alone {
 		if err := audioCtrl.RemoveStaleSink(ctx); err != nil {
 			log.Printf("warning: %v", err)
 		}
@@ -238,9 +239,10 @@ func main() {
 	}
 }
 
-// acquireInstanceLock takes an exclusive lock that the kernel releases when the process ends, even if it is
-// killed. It reports false when another instance holds it or the file cannot be created.
-func acquireInstanceLock(path string) (*os.File, bool) {
+// joinInstances registers this process as a running instance and reports whether it is the only one.
+// Every instance keeps a shared lock until it ends, even if it is killed, so the exclusive lock can be
+// taken only when nobody else is running. The file is nil when the lock is unavailable.
+func joinInstances(path string) (lock *os.File, alone bool) {
 	if !filepath.IsAbs(path) {
 		return nil, false
 	}
@@ -248,11 +250,12 @@ func acquireInstanceLock(path string) (*os.File, bool) {
 	if err != nil {
 		return nil, false
 	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	alone = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) == nil
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_SH); err != nil {
 		_ = f.Close()
 		return nil, false
 	}
-	return f, true
+	return f, alone
 }
 
 func runUpgrade(args []string) {
