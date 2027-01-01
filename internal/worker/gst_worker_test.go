@@ -150,3 +150,26 @@ func TestPortalResetsAreNotCountedAsCrashes(t *testing.T) {
 		}
 	}
 }
+
+func TestSupervisorTellsWorkerWhichEncoderToPreload(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	sup := NewSupervisor(Config{
+		Encoder:      "x264enc",
+		CustomScript: `import json, os; print(json.dumps({"type": os.environ["NIRICAST_ENCODER"]}), flush=True); input()`,
+	})
+	events := make(chan Event, 1)
+	sup.OnEvent(func(ev Event) { events <- ev })
+	if err := sup.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer sup.Stop()
+	select {
+	case ev := <-events:
+		if ev.Type != "x264enc" {
+			t.Fatalf("encoder = %q, want x264enc", ev.Type)
+		}
+	case <-ctx.Done():
+		t.Fatal("no event from worker")
+	}
+}

@@ -384,8 +384,9 @@ func (s *Supervisor) superviseLoop(ctx context.Context, firstStart chan<- error)
 		}
 
 		cmd := exec.CommandContext(ctx, python, "-u", "-c", script)
+		cmd.Env = append(os.Environ(), "NIRICAST_ENCODER="+string(s.cfg.Encoder))
 		if s.cfg.TokenFile != "" {
-			cmd.Env = append(os.Environ(), "NIRICAST_TOKEN_FILE="+s.cfg.TokenFile)
+			cmd.Env = append(cmd.Env, "NIRICAST_TOKEN_FILE="+s.cfg.TokenFile)
 		}
 		cmd.Stderr = os.Stderr
 		stdin, err := cmd.StdinPipe()

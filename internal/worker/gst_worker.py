@@ -302,7 +302,14 @@ class WebRTCSession:
             venc.set_property("cpb-size", max(1000, val // 4))
 
 
+def preload_encoder(name):
+    """Load the encoder plugin early: VA-API drivers can take seconds, paid by the first viewer otherwise."""
+    if name:
+        threading.Thread(target=Gst.ElementFactory.make, args=(name, None), daemon=True).start()
+
+
 def main():
+    preload_encoder(os.environ.get("NIRICAST_ENCODER"))
     token_path = os.environ.get(
         "NIRICAST_TOKEN_FILE",
         os.path.expanduser("~/.config/niricast/restore_token"),
