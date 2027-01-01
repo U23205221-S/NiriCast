@@ -67,7 +67,7 @@ func TestBuildPipelineSpec(t *testing.T) {
 				"cpb-size=3000",
 				"key-int-max=180",
 				"ref-frames=1",
-				"max-qp=36",
+				`capssetter caps="video/x-raw(memory:VAMemory),framerate=60/1" ! vah264enc name=venc rate-control=vbr target-percentage=90`,
 				"b-frames=0",
 				"profile=constrained-baseline",
 				"webrtcbin name=sendrecv bundle-policy=balanced latency=0",
@@ -78,7 +78,9 @@ func TestBuildPipelineSpec(t *testing.T) {
 			wantAbsent: []string{
 				"XR24:0x0100000000000006",
 				"XR24:0x0100000000000008",
-				"framerate=",
+				"vapostproc ! video/x-raw(memory:VAMemory),format=NV12,framerate=",
+				"max-qp=",
+				"rate-control=cbr",
 				"resend-last=true",
 				"keepalive-time=",
 				"leaky=downstream max-size-buffers=2",
@@ -102,7 +104,7 @@ func TestBuildPipelineSpec(t *testing.T) {
 				"key-int-max=180",
 				"ref-frames=1",
 				"target-usage=6",
-				"max-qp=28",
+				"rate-control=vbr",
 				"profile=constrained-baseline",
 				"webrtcbin name=sendrecv bundle-policy=balanced latency=0",
 				"queue max-size-buffers=0 max-size-bytes=0 max-size-time=100000000 ! sendrecv.",
@@ -270,4 +272,24 @@ func TestInjectSDPBitrate(t *testing.T) {
 			t.Fatalf("expected new bitrate b=AS:55000, got:\n%s", second)
 		}
 	})
+}
+
+func TestHardwareEncodersAreToldTheTargetFramerate(t *testing.T) {
+	for _, tt := range []struct {
+		encoder stream.EncoderType
+		fps     int
+		want    string
+	}{
+		{stream.EncoderVAAPI, 30, `capssetter caps="video/x-raw(memory:VAMemory),framerate=30/1" ! vah264enc`},
+		{stream.EncoderNVENC, 60, `capssetter caps="video/x-raw,framerate=60/1" ! nvh264enc`},
+		{stream.EncoderNVENC, 30, `capssetter caps="video/x-raw,framerate=30/1" ! nvh264enc`},
+	} {
+		spec, err := stream.BuildPipelineSpec(stream.Config{NodeID: 1, Encoder: tt.encoder, FPS: tt.fps})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(spec, tt.want) {
+			t.Errorf("%s at %d fps: missing %q in\n%s", tt.encoder, tt.fps, tt.want, spec)
+		}
+	}
 }
