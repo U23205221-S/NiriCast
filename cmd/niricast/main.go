@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -135,8 +136,12 @@ func main() {
 	}
 
 	audioCtrl := audio.NewController(nil)
-	if err := audioCtrl.RemoveStaleSink(ctx); err != nil {
-		log.Printf("warning: %v", err)
+	// Another instance may be running on a different port and using its sink, so only the lock holder cleans up.
+	if lock, ok := acquireInstanceLock(filepath.Join(os.Getenv("XDG_RUNTIME_DIR"), "niricast.lock")); ok {
+		defer lock.Close()
+		if err := audioCtrl.RemoveStaleSink(ctx); err != nil {
+			log.Printf("warning: %v", err)
+		}
 	}
 	defer func() {
 		_ = audioCtrl.DisableTVOnly(context.Background())
@@ -231,6 +236,23 @@ func main() {
 		stop()
 		log.Fatalf("localhost server: %v", err)
 	}
+}
+
+// acquireInstanceLock takes an exclusive lock that the kernel releases when the process ends, even if it is
+// killed. It reports false when another instance holds it or the file cannot be created.
+func acquireInstanceLock(path string) (*os.File, bool) {
+	if !filepath.IsAbs(path) {
+		return nil, false
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, false
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		_ = f.Close()
+		return nil, false
+	}
+	return f, true
 }
 
 func runUpgrade(args []string) {

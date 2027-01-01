@@ -23,6 +23,7 @@ for line in sys.stdin:
     if msg.get("type") == "create_offer":
         print(json.dumps({"type": "offer", "peer_id": msg["peer_id"], "sdp": "v=0\r\n"}), flush=True)
     elif msg.get("type") == "answer":
+        print(json.dumps({"type": "error", "peer_id": msg["peer_id"], "code": "portal_closed", "error": "stopped"}), flush=True)
         print(json.dumps({"type": "error", "code": "portal_closed", "error": "stopped"}), flush=True)
     elif msg.get("type") == "ice":
         sys.exit(1)
@@ -157,6 +158,7 @@ func TestStoppedScreenShareWaitsForTheUser(t *testing.T) {
 
 	// The fake worker reports a closed portal session on "answer".
 	_ = writeMaskedClientFrame(tv, 0x1, []byte(`{"type":"answer","sdp":"x"}`))
+	expectMessage(t, tv, tvReader, "error")
 	waitFor(t, "portal to be dropped", func() bool { return !srv.PortalReady() })
 	res, err := http.Get(url + "/api/status")
 	if err != nil {
