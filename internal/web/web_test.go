@@ -1,6 +1,7 @@
 package web_test
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 
@@ -106,4 +107,73 @@ func TestControlHTML(t *testing.T) {
 			t.Fatal("control HTML must not disable focus outlines")
 		}
 	})
+}
+
+func TestControlHTMLSpanishOrthography(t *testing.T) {
+	html := string(web.ControlHTML())
+	_, es, ok := strings.Cut(html, "\n        es: {")
+	if !ok {
+		t.Fatal("Spanish dictionary not found")
+	}
+	es, _, ok = strings.Cut(es, "\n      };")
+	if !ok {
+		t.Fatal("end of Spanish dictionary not found")
+	}
+
+	unaccented := regexp.MustCompile(`(?i)\b(\w*cion|sesion|guia|rapid[ao]s?|dialogo|digitos?|telemetria|dinamic[ao]|peliculas?|envi[ao]|nitidos?|ahi|max|esta cerrado|como funciona)\b`)
+	for _, line := range strings.Split(es, "\n") {
+		_, value, ok := strings.Cut(line, `: "`)
+		if !ok {
+			continue
+		}
+		if m := unaccented.FindString(value); m != "" {
+			t.Errorf("missing accent in %q: %s", m, strings.TrimSpace(line))
+		}
+		if strings.Contains(value, "?") && !strings.Contains(value, "¿") {
+			t.Errorf("missing opening question mark: %s", strings.TrimSpace(line))
+		}
+	}
+}
+
+func TestControlHTMLReportsWorkerError(t *testing.T) {
+	html := string(web.ControlHTML())
+	if !strings.Contains(html, "st.worker_error") {
+		t.Fatal("control panel must render worker_error from /api/status")
+	}
+	if n := strings.Count(html, "workerPythonMissing: "); n != 2 {
+		t.Fatalf("workerPythonMissing translations = %d, want 2 (en, es)", n)
+	}
+}
+
+func TestControlHTMLTranslatesEveryMessage(t *testing.T) {
+	html := string(web.ControlHTML())
+	_, dict, _ := strings.Cut(html, "\n        en: {")
+	en, rest, _ := strings.Cut(dict, "\n        es: {")
+	es, script, _ := strings.Cut(rest, "\n      };")
+
+	key := regexp.MustCompile(`(?m)^ {10}(\w+): "`)
+	keys := func(block string) map[string]bool {
+		found := map[string]bool{}
+		for _, m := range key.FindAllStringSubmatch(block, -1) {
+			found[m[1]] = true
+		}
+		return found
+	}
+	enKeys, esKeys := keys(en), keys(es)
+	if len(enKeys) == 0 {
+		t.Fatal("English dictionary not found")
+	}
+	for k := range enKeys {
+		if !esKeys[k] {
+			t.Errorf("missing Spanish text for %q", k)
+		}
+	}
+	for k := range esKeys {
+		if !enKeys[k] {
+			t.Errorf("missing English text for %q", k)
+		}
+	}
+	if m := regexp.MustCompile(`setBanner\(\w+, "\w+", "[^"]+`).FindString(script); m != "" {
+		t.Errorf("banner text bypasses translation: %s", m)
+	}
 }

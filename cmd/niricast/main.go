@@ -84,7 +84,12 @@ func main() {
 		}
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	signals := []os.Signal{os.Interrupt, syscall.SIGTERM}
+	// Closing the terminal must restore laptop audio too, unless nohup asked to ignore the hangup.
+	if !signal.Ignored(syscall.SIGHUP) {
+		signals = append(signals, syscall.SIGHUP)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), signals...)
 	defer stop()
 
 	sup := worker.NewSupervisor(worker.Config{
@@ -101,11 +106,6 @@ func main() {
 			fmt.Println("niricast: cleared saved portal token; select 'niri Dynamic Cast Target' in the system prompt")
 		}
 	}
-	if err := sup.Start(ctx); err != nil {
-		log.Fatalf("start media worker: %v", err)
-	}
-	defer sup.Stop()
-
 	lanIP := *bindFlag
 	if lanIP == "" || lanIP == "auto" {
 		lanIP = netinfo.DetectPrimaryLANIP(nil, nil)
@@ -133,12 +133,18 @@ func main() {
 		Encoder:     encoder,
 		Profile:     profile,
 		FPS:         *fpsFlag,
+		BitrateKbps: *bitrate,
 		PairingPIN:  pairingPIN,
 		LAN:         lanCtrl,
 		Audio:       audioCtrl,
 		Niri:        niriCtrl,
 		Worker:      sup,
 	})
+	// Start the worker after the server subscribed, so a fast portal_ready event is never missed.
+	if err := sup.Start(ctx); err != nil {
+		log.Fatalf("start media worker: %v", err)
+	}
+	defer sup.Stop()
 	if lanCtrl != nil {
 		lanCtrl.SetHandler(srv.ViewerHandler())
 		if *openLAN {

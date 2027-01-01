@@ -160,6 +160,7 @@ Real measurements captured on a live Niri + PipeWire + Intel VA-API session stre
 | `internal/upgrade` | GitHub release checker, fail-closed SHA-256 verification, managed-install detection, and atomic binary self-upgrade |
 | `internal/qr` | Pure-Go ISO/IEC 18004 SVG QR code generator |
 | `internal/doctor` | Read-only environment and dependency diagnostics |
+| `internal/pyenv` | Selects a Python interpreter with PyGObject/GstWebRTC (`PATH` first, then `/usr/bin/python3`) for the worker and `doctor` |
 | `internal/web` | Embedded single-file Smart TV viewer (`viewer.html`) and Laptop Control Panel (`control.html`) |
 
 ## Contributing & Community

@@ -7,6 +7,8 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+
+	"github.com/U23205221-S/NiriCast/internal/pyenv"
 )
 
 // Status represents the outcome of a single diagnostic check.
@@ -119,32 +121,19 @@ func checkNiri(ctx context.Context, pr Probe) CheckResult {
 }
 
 func checkPythonGI(ctx context.Context, pr Probe) CheckResult {
-	if _, err := pr.LookPath("python3"); err != nil {
-		return CheckResult{
-			Name:    "python3-gobject",
-			Status:  StatusFail,
-			Detail:  "python3 not found in PATH",
-			FixHint: "Install python and python-gobject.",
-		}
-	}
-	_, err := pr.RunCommand(
-		ctx,
-		"python3",
-		"-c",
-		"import gi; gi.require_version('Gst','1.0'); gi.require_version('GstWebRTC','1.0'); from gi.repository import Gst, GstWebRTC",
-	)
+	python, err := pyenv.Resolve(ctx, pr.LookPath, pr.RunCommand)
 	if err != nil {
 		return CheckResult{
 			Name:    "python3-gobject",
 			Status:  StatusFail,
-			Detail:  "PyGObject or GstWebRTC bindings missing",
+			Detail:  err.Error(),
 			FixHint: "sudo pacman -S python-gobject gst-plugins-bad",
 		}
 	}
 	return CheckResult{
 		Name:   "python3-gobject",
 		Status: StatusOK,
-		Detail: "GI + Gst + GstWebRTC available",
+		Detail: fmt.Sprintf("GI + Gst + GstWebRTC available (%s)", python),
 	}
 }
 

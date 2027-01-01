@@ -64,6 +64,7 @@
 <section id="status" data-state="connecting" role="status" aria-live="polite">
   <h1 id="status-title">Connecting</h1>
   <p id="status-text">Opening the signaling channel to the laptop.</p>
+  <button id="btn-resume" class="btn-primary-tv" type="button" hidden>Play here</button>
 </section>
 
 <section id="pin-gate" hidden aria-labelledby="pin-heading">
@@ -111,6 +112,7 @@
   var btnFps60 = document.getElementById("btn-fps60");
   var btnAudio = document.getElementById("btn-audio");
   var btnFull = document.getElementById("btn-full");
+  var btnResume = document.getElementById("btn-resume");
 
   var ws = null;
   var pc = null;
@@ -118,6 +120,9 @@
   var audioStream = null;
   var retryTimer = null;
   var idleTimer = null;
+  var dropTimer = null;
+  var noticeTimer = null;
+  var replaced = false;
   var statsTimer = null;
   var currentProfile = "gaming";
   var statusBaseMeta = "";
@@ -130,6 +135,9 @@
 
   function setState(state, heading, body) {
     status.setAttribute("data-state", state);
+    clearTimeout(noticeTimer);
+    noticeTimer = null;
+    btnResume.hidden = true;
     title.textContent = heading;
     text.textContent = body;
     status.hidden = (state === "playing" || !pinGate.hidden);
@@ -137,7 +145,7 @@
 
   function showPinGate(message) {
     closePeer();
-    if (ws) { ws.onclose = null; ws.close(); ws = null; }
+    closeSocket();
     clearTimeout(retryTimer);
     status.hidden = true;
     pinGate.hidden = false;
@@ -233,8 +241,26 @@
     }, 1500);
   }
 
+  // Detach before closing so a stale socket never receives offers or triggers another retry.
+  function closeSocket() {
+    if (!ws) { return; }
+    ws.onopen = ws.onmessage = ws.onclose = null;
+    ws.close();
+    ws = null;
+  }
+
+  // Shows a failed action without hiding a stream that is still playing for good.
+  function notifyFailure(heading, body) {
+    var playing = noticeTimer !== null || status.getAttribute("data-state") === "playing";
+    setState("error", heading, body);
+    if (playing) {
+      noticeTimer = setTimeout(function () { setState("playing", "", ""); }, 4000);
+    }
+  }
+
   function closePeer() {
     stopStats();
+    clearTimeout(dropTimer);
     if (pc) { pc.close(); pc = null; }
     videoStream = null;
     audioStream = null;
@@ -245,6 +271,7 @@
   function scheduleRetry(reason) {
     if (!pinGate.hidden) { return; }
     closePeer();
+    closeSocket();
     setState("error", "Connection lost", reason + " Retrying in 3 seconds.");
     clearTimeout(retryTimer);
     retryTimer = setTimeout(bootstrap, 3000);
@@ -275,6 +302,7 @@
   }
 
   function onOffer(msg) {
+    replaced = false;
     closePeer();
     refreshStatus().then(applyPlayoutDelayToPeer).catch(function () {});
     videoStream = new MediaStream();
@@ -311,9 +339,15 @@
         send({ type: "ice", candidate: ev.candidate.candidate, sdpMLineIndex: ev.candidate.sdpMLineIndex || 0 });
       }
     };
+    var peer = pc;
     pc.onconnectionstatechange = function () {
-      if (pc && (pc.connectionState === "failed" || pc.connectionState === "disconnected")) {
+      if (pc !== peer) { return; }
+      clearTimeout(dropTimer);
+      if (peer.connectionState === "failed") {
         scheduleRetry("The video link dropped.");
+      } else if (peer.connectionState === "disconnected") {
+        // Short Wi-Fi hiccups usually recover by themselves; reconnecting at once would be slower.
+        dropTimer = setTimeout(function () { scheduleRetry("The video link dropped."); }, 4000);
       }
     };
     pc.setRemoteDescription({ type: "offer", sdp: msg.sdp })
@@ -354,12 +388,13 @@
 
   function connect() {
     clearTimeout(retryTimer);
+    closeSocket();
     setState("connecting", "Connecting", "Opening the signaling channel to the laptop.");
     var proto = location.protocol === "https:" ? "wss://" : "ws://";
     ws = new WebSocket(proto + location.host + "/ws");
     ws.onopen = function () {
       setState("waiting", "Waiting for the laptop", "Approve the screen share prompt on the laptop. This page starts by itself.");
-      send({ type: "create_offer" });
+      send({ type: replaced ? "standby" : "create_offer" });
     };
     ws.onmessage = function (ev) {
       var msg;
@@ -368,7 +403,13 @@
       else if (msg.type === "ice" && pc) {
         pc.addIceCandidate({ candidate: msg.candidate, sdpMLineIndex: msg.sdpMLineIndex || 0 }).catch(function () {});
       } else if (msg.type === "error") {
-        setState("error", "Stream error", msg.error || "The laptop reported an error.");
+        scheduleRetry(msg.error || "The laptop reported an error.");
+      } else if (msg.type === "replaced") {
+        replaced = true;
+        closePeer();
+        setState("waiting", "Playing on another screen", "This screen resumes when the other one closes.");
+        btnResume.hidden = false;
+        btnResume.focus();
       }
     };
     ws.onclose = function () { scheduleRetry("The laptop closed the signaling channel."); };
@@ -443,7 +484,7 @@
       .then(applyStatus)
       .catch(function (err) {
         if (err && err.message === "pairing_required") { return; }
-        setState("error", "Profile change failed", err.message + ".");
+        notifyFailure("Profile change failed", err.message + ".");
       });
   }
 
@@ -457,7 +498,7 @@
       .then(applyStatus)
       .catch(function (err) {
         if (err && err.message === "pairing_required") { return; }
-        setState("error", "FPS change failed", err.message + ".");
+        notifyFailure("FPS change failed", err.message + ".");
       });
   }
 
@@ -521,6 +562,7 @@
     }
     updateAudioButton();
   });
+  btnResume.addEventListener("click", function () { send({ type: "create_offer" }); });
   btnFull.addEventListener("click", function () { if (isFull()) { exitFull(); } else { requestFull(); } });
 
   updateAudioButton();

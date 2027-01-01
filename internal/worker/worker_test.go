@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/U23205221-S/NiriCast/internal/pyenv"
 	"github.com/U23205221-S/NiriCast/internal/stream"
 	"github.com/U23205221-S/NiriCast/internal/worker"
 )
@@ -74,4 +75,46 @@ for line in sys.stdin:
 			t.Fatalf("expected automatic restart portal_ready event, got %+v", recoveredEv)
 		}
 	})
+}
+
+func TestSupervisorReportsMissingPythonAndRecovers(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	release := make(chan struct{})
+	sup := worker.NewSupervisor(worker.Config{
+		CustomScript: `import json; print(json.dumps({"type": "portal_ready", "node_id": 9}), flush=True); input()`,
+		PythonRetry:  10 * time.Millisecond,
+		ResolvePython: func(context.Context) (string, error) {
+			select {
+			case <-release:
+				return "python3", nil
+			default:
+				return "", pyenv.ErrNoUsablePython
+			}
+		},
+	})
+	events := make(chan worker.Event, 4)
+	sup.OnEvent(func(ev worker.Event) { events <- ev })
+
+	if err := sup.Start(ctx); err != nil {
+		t.Fatalf("Start() error = %v, want nil so the control panel can report the problem", err)
+	}
+	defer sup.Stop()
+	if got := sup.StartupError(); got != worker.ErrorPythonMissing {
+		t.Fatalf("StartupError() = %q, want %q", got, worker.ErrorPythonMissing)
+	}
+
+	close(release)
+	select {
+	case ev := <-events:
+		if ev.Type != "portal_ready" {
+			t.Fatalf("event = %+v, want portal_ready", ev)
+		}
+	case <-ctx.Done():
+		t.Fatal("worker did not recover after a usable python became available")
+	}
+	if got := sup.StartupError(); got != "" {
+		t.Fatalf("StartupError() after recovery = %q, want empty", got)
+	}
 }

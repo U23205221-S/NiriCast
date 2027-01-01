@@ -15,6 +15,7 @@ import (
 
 	"github.com/U23205221-S/NiriCast/internal/audio"
 	"github.com/U23205221-S/NiriCast/internal/niri"
+	"github.com/U23205221-S/NiriCast/internal/pyenv"
 	"github.com/U23205221-S/NiriCast/internal/server"
 	"github.com/U23205221-S/NiriCast/internal/stream"
 	"github.com/U23205221-S/NiriCast/internal/worker"
@@ -782,5 +783,26 @@ func TestOnDemandLANListenerToggle(t *testing.T) {
 	}
 	if _, err := http.Get("http://" + lan.Addr() + "/"); err == nil {
 		t.Fatal("expected GET to closed LAN listener to fail")
+	}
+}
+
+func TestStatusReportsWorkerStartupErrorOnLoopbackOnly(t *testing.T) {
+	sup := worker.NewSupervisor(worker.Config{
+		ResolvePython: func(context.Context) (string, error) { return "", pyenv.ErrNoUsablePython },
+	})
+	if err := sup.Start(context.Background()); err != nil {
+		t.Fatalf("Start() error = %v", err)
+	}
+	defer sup.Stop()
+	h := server.New(server.Options{Worker: sup}).Handler()
+
+	for addr, want := range map[string]string{"127.0.0.1:5000": worker.ErrorPythonMissing, "192.168.1.50:5000": ""} {
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:3131/api/status", nil)
+		req.RemoteAddr = addr
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if strings.Contains(rec.Body.String(), worker.ErrorPythonMissing) != (want != "") {
+			t.Fatalf("status from %s (HTTP %d) = %s, want worker_error %q", addr, rec.Code, rec.Body.String(), want)
+		}
 	}
 }
