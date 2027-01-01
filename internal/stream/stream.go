@@ -60,9 +60,10 @@ func DetectEncoder(probe func(plugin string) bool) EncoderType {
 	return EncoderX264
 }
 
-// DefaultPluginProbe checks whether gst-inspect-1.0 finds the given GStreamer element.
+// DefaultPluginProbe checks whether the given GStreamer element is registered. --exists only reads the
+// registry; a full inspection opens the GPU and can take seconds.
 func DefaultPluginProbe(plugin string) bool {
-	cmd := exec.Command("gst-inspect-1.0", plugin)
+	cmd := exec.Command("gst-inspect-1.0", "--exists", plugin)
 	return cmd.Run() == nil
 }
 
@@ -147,10 +148,6 @@ func BuildPipelineSpec(cfg Config) (string, error) {
 		return "", errors.New("pipewire node ID must be greater than zero")
 	}
 
-	profile := cfg.Profile
-	if profile == "" {
-		profile = ProfileGaming
-	}
 	encoder := cfg.Encoder
 	if encoder == "" {
 		encoder = EncoderVAAPI
@@ -194,13 +191,18 @@ func BuildPipelineSpec(cfg Config) (string, error) {
 	// keyframes on loss or new viewers, while avoiding twice-per-second IDR UDP bursts over Wi-Fi.
 	const keyInt = 180
 
+	// Screen capture negotiates framerate=0/1, which hardware rate control reads as 30 fps and then
+	// doubles the requested bitrate at 60 fps. Declare the target rate on the caps only: it must not
+	// become a filter on pipewiresrc, whose rate follows screen damage.
+	declareRate := func(features string) string {
+		return fmt.Sprintf(`capssetter caps="video/x-raw%s,framerate=%d/1"`, features, cfg.EffectiveFPS())
+	}
+
 	switch encoder {
 	case EncoderVAAPI:
+		// VBR spends bits only on change; CBR pads even a black screen up to the target. Never set max-qp:
+		// it overrides the bitrate limit on complex frames (measured 430 Mbps for a 12 Mbps target).
 		targetUsage := 6
-		maxQP := 36
-		if profile == ProfileCinema {
-			maxQP = 28
-		}
 		cpbSize := bitrate / 4
 		if cpbSize < 1000 {
 			cpbSize = 1000
@@ -210,8 +212,8 @@ func BuildPipelineSpec(cfg Config) (string, error) {
 			vaPost = fmt.Sprintf("vapostproc add-borders=true ! video/x-raw(memory:VAMemory),format=NV12,width=%d,height=%d", targetWidth, maxHeight)
 		}
 		videoChain = fmt.Sprintf(
-			"%s ! %s ! glupload ! glcolorconvert ! video/x-raw(memory:GLMemory),format=NV12 ! gldownload ! %s ! %s ! vah264enc name=venc rate-control=cbr bitrate=%d cpb-size=%d key-int-max=%d b-frames=0 ref-frames=1 num-slices=4 target-usage=%d max-qp=%d",
-			src, dmabufCaps, postDownloadQueue, vaPost, bitrate, cpbSize, keyInt, targetUsage, maxQP,
+			"%s ! %s ! glupload ! glcolorconvert ! video/x-raw(memory:GLMemory),format=NV12 ! gldownload ! %s ! %s ! %s ! vah264enc name=venc rate-control=vbr target-percentage=90 bitrate=%d cpb-size=%d key-int-max=%d b-frames=0 ref-frames=1 num-slices=4 target-usage=%d",
+			src, dmabufCaps, postDownloadQueue, vaPost, declareRate("(memory:VAMemory)"), bitrate, cpbSize, keyInt, targetUsage,
 		)
 	case EncoderNVENC:
 		scalePrefix := ""
@@ -219,8 +221,8 @@ func BuildPipelineSpec(cfg Config) (string, error) {
 			scalePrefix = fmt.Sprintf("videoscale add-borders=true ! video/x-raw,width=%d,height=%d ! ", targetWidth, maxHeight)
 		}
 		videoChain = fmt.Sprintf(
-			"%s ! %s ! glupload ! glcolorconvert ! gldownload ! %s ! %svideoconvert ! nvh264enc name=venc rc-mode=cbr bitrate=%d zerolatency=true gop-size=%d bframes=0 preset=low-latency-hq",
-			src, dmabufCaps, postDownloadQueue, scalePrefix, bitrate, keyInt,
+			"%s ! %s ! glupload ! glcolorconvert ! gldownload ! %s ! %svideoconvert ! %s ! nvh264enc name=venc rc-mode=cbr bitrate=%d zerolatency=true gop-size=%d bframes=0 preset=low-latency-hq",
+			src, dmabufCaps, postDownloadQueue, scalePrefix, declareRate(""), bitrate, keyInt,
 		)
 	default:
 		scalePrefix := ""

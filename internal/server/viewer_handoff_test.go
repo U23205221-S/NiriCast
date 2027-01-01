@@ -22,6 +22,9 @@ for line in sys.stdin:
     msg = json.loads(line)
     if msg.get("type") == "create_offer":
         print(json.dumps({"type": "offer", "peer_id": msg["peer_id"], "sdp": "v=0\r\n"}), flush=True)
+    elif msg.get("type") == "answer":
+        print(json.dumps({"type": "error", "peer_id": msg["peer_id"], "code": "portal_closed", "error": "stopped"}), flush=True)
+        print(json.dumps({"type": "error", "code": "portal_closed", "error": "stopped"}), flush=True)
     elif msg.get("type") == "ice":
         sys.exit(1)
 `
@@ -144,4 +147,26 @@ func TestPromotedViewerMayStillSendStandby(t *testing.T) {
 	expectMessage(t, next, nextReader, "offer")
 	_ = writeMaskedClientFrame(next, 0x1, []byte(`{"type":"standby"}`))
 	expectMessage(t, next, nextReader, "offer")
+}
+
+func TestStoppedScreenShareWaitsForTheUser(t *testing.T) {
+	srv, url := startViewerServer(t)
+	tv, tvReader := dialRawWS(t, url)
+	defer tv.Close()
+	_ = writeMaskedClientFrame(tv, 0x1, []byte(`{"type":"create_offer"}`))
+	expectMessage(t, tv, tvReader, "offer")
+
+	// The fake worker reports a closed portal session on "answer".
+	_ = writeMaskedClientFrame(tv, 0x1, []byte(`{"type":"answer","sdp":"x"}`))
+	expectMessage(t, tv, tvReader, "error")
+	waitFor(t, "portal to be dropped", func() bool { return !srv.PortalReady() })
+	res, err := http.Get(url + "/api/status")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	var st server.StatusResponse
+	if err := json.NewDecoder(res.Body).Decode(&st); err != nil || st.WorkerError != worker.ErrorPortalClosed {
+		t.Fatalf("worker_error = %q (%v), want %q", st.WorkerError, err, worker.ErrorPortalClosed)
+	}
 }

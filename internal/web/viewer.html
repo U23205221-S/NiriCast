@@ -62,19 +62,19 @@
 <div id="compositor-anchor" aria-hidden="true"></div>
 
 <section id="status" data-state="connecting" role="status" aria-live="polite">
-  <h1 id="status-title">Connecting</h1>
-  <p id="status-text">Opening the signaling channel to the laptop.</p>
-  <button id="btn-resume" class="btn-primary-tv" type="button" hidden>Play here</button>
+  <h1 id="status-title" data-i18n="connecting">Connecting</h1>
+  <p id="status-text" data-i18n="connectingHint">Opening the signaling channel to the laptop.</p>
+  <button id="btn-resume" data-i18n="playHere" class="btn-primary-tv" type="button" hidden>Play here</button>
 </section>
 
 <section id="pin-gate" hidden aria-labelledby="pin-heading">
-  <h1 id="pin-heading">Pair Smart TV</h1>
+  <h1 id="pin-heading" data-i18n="pairTitle">Pair Smart TV</h1>
   <form id="pin-form" action="/api/pair" method="POST" novalidate>
-    <label for="pin-input">Session PIN (4 digits)</label>
-    <p id="pin-help">Shown in the laptop control panel or terminal.</p>
+    <label for="pin-input" data-i18n="pinLabel">Session PIN (4 digits)</label>
+    <p id="pin-help" data-i18n="pinHelp">Shown in the laptop control panel or terminal.</p>
     <input id="pin-input" name="pin" type="tel" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{4}" maxlength="4" autofocus required autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="done" aria-describedby="pin-help pin-error">
     <p id="pin-error" role="status" aria-live="polite"></p>
-    <button id="pin-submit" type="submit">Connect</button>
+    <button id="pin-submit" data-i18n="connect" type="submit">Connect</button>
   </form>
 </section>
 
@@ -88,12 +88,84 @@
   <button id="btn-fps30" type="button" aria-pressed="false">30 fps</button>
   <button id="btn-fps60" type="button" aria-pressed="true">60 fps</button>
   <span class="bar-divider" aria-hidden="true"></span>
-  <button id="btn-full" class="btn-primary-tv" type="button">Fullscreen</button>
+  <button id="btn-full" data-i18n="fullscreen" class="btn-primary-tv" type="button">Fullscreen</button>
 </nav>
 
 <script>
 (function () {
   "use strict";
+  var TEXT = {
+    en: {
+      connecting: "Connecting",
+      connectingHint: "Opening the signaling channel to the laptop.",
+      playHere: "Play here",
+      pairTitle: "Pair Smart TV",
+      pinLabel: "Session PIN (4 digits)",
+      pinHelp: "Shown in the laptop control panel or terminal.",
+      connect: "Connect",
+      fullscreen: "Fullscreen",
+      mute: "Mute",
+      unmute: "Unmute",
+      lost: "Connection lost",
+      retrying: " Retrying in 3 seconds.",
+      linkDropped: "The video link dropped.",
+      negotiationFailed: "Negotiation failed: ",
+      waiting: "Waiting for the laptop",
+      waitingHint: "Approve the screen share prompt on the laptop. This page starts by itself.",
+      laptopError: "The laptop reported an error.",
+      sharingStopped: "Screen sharing stopped on the laptop.",
+      elsewhere: "Playing on another screen",
+      elsewhereHint: "This screen resumes when the other one closes.",
+      channelClosed: "The laptop closed the signaling channel.",
+      tooMany: "Too many attempts. Wait 30 seconds and try again.",
+      wrongPin: "Incorrect PIN. Check the 4-digit code on the laptop.",
+      pairFailed: "Pairing failed",
+      unreachable: "Could not reach the laptop.",
+      profileFailed: "Profile change failed",
+      fpsFailed: "FPS change failed",
+      enterPin: "Please enter the 4-digit PIN shown on the laptop."
+    },
+    es: {
+      connecting: "Conectando",
+      connectingHint: "Abriendo la conexión con la laptop.",
+      playHere: "Ver aquí",
+      pairTitle: "Vincular Smart TV",
+      pinLabel: "PIN de sesión (4 dígitos)",
+      pinHelp: "Aparece en el panel de control o en la terminal de la laptop.",
+      connect: "Conectar",
+      fullscreen: "Pantalla completa",
+      mute: "Silenciar",
+      unmute: "Activar sonido",
+      lost: "Se perdió la conexión",
+      retrying: " Se reintenta en 3 segundos.",
+      linkDropped: "Se cortó el video.",
+      negotiationFailed: "Falló la negociación: ",
+      waiting: "Esperando a la laptop",
+      waitingHint: "Aprueba el permiso de pantalla en la laptop. Esta página empieza sola.",
+      laptopError: "La laptop informó un error.",
+      sharingStopped: "Se detuvo la captura de pantalla en la laptop.",
+      elsewhere: "Se está viendo en otra pantalla",
+      elsewhereHint: "Esta pantalla continúa cuando se cierre la otra.",
+      channelClosed: "La laptop cerró la conexión.",
+      tooMany: "Demasiados intentos. Espera 30 segundos y vuelve a probar.",
+      wrongPin: "PIN incorrecto. Revisa el código de 4 dígitos en la laptop.",
+      pairFailed: "No se pudo vincular",
+      unreachable: "No se pudo conectar con la laptop.",
+      profileFailed: "No se pudo cambiar el perfil",
+      fpsFailed: "No se pudieron cambiar los FPS",
+      enterPin: "Ingresa el PIN de 4 dígitos que aparece en la laptop."
+    }
+  };
+  // The TV has no language switch: follow the language configured in its browser.
+  var lang = /^es\b/i.test(navigator.language || navigator.userLanguage || "") ? "es" : "en";
+
+  function t(key) { return TEXT[lang][key]; }
+
+  document.documentElement.lang = lang;
+  Array.prototype.forEach.call(document.querySelectorAll("[data-i18n]"), function (el) {
+    el.textContent = t(el.getAttribute("data-i18n"));
+  });
+
   var video = document.getElementById("video");
   var audioEl = document.getElementById("audio");
   var status = document.getElementById("status");
@@ -272,7 +344,7 @@
     if (!pinGate.hidden) { return; }
     closePeer();
     closeSocket();
-    setState("error", "Connection lost", reason + " Retrying in 3 seconds.");
+    setState("error", t("lost"), reason + t("retrying"));
     clearTimeout(retryTimer);
     retryTimer = setTimeout(bootstrap, 3000);
   }
@@ -344,10 +416,10 @@
       if (pc !== peer) { return; }
       clearTimeout(dropTimer);
       if (peer.connectionState === "failed") {
-        scheduleRetry("The video link dropped.");
+        scheduleRetry(t("linkDropped"));
       } else if (peer.connectionState === "disconnected") {
         // Short Wi-Fi hiccups usually recover by themselves; reconnecting at once would be slower.
-        dropTimer = setTimeout(function () { scheduleRetry("The video link dropped."); }, 4000);
+        dropTimer = setTimeout(function () { scheduleRetry(t("linkDropped")); }, 4000);
       }
     };
     pc.setRemoteDescription({ type: "offer", sdp: msg.sdp })
@@ -357,7 +429,7 @@
           send({ type: "answer", sdp: answer.sdp });
         });
       })
-      .catch(function (err) { scheduleRetry("Negotiation failed: " + err.message + "."); });
+      .catch(function (err) { scheduleRetry(t("negotiationFailed") + err.message + "."); });
   }
 
   function applyStatus(st) {
@@ -389,11 +461,11 @@
   function connect() {
     clearTimeout(retryTimer);
     closeSocket();
-    setState("connecting", "Connecting", "Opening the signaling channel to the laptop.");
+    setState("connecting", t("connecting"), t("connectingHint"));
     var proto = location.protocol === "https:" ? "wss://" : "ws://";
     ws = new WebSocket(proto + location.host + "/ws");
     ws.onopen = function () {
-      setState("waiting", "Waiting for the laptop", "Approve the screen share prompt on the laptop. This page starts by itself.");
+      setState("waiting", t("waiting"), t("waitingHint"));
       send({ type: replaced ? "standby" : "create_offer" });
     };
     ws.onmessage = function (ev) {
@@ -403,16 +475,16 @@
       else if (msg.type === "ice" && pc) {
         pc.addIceCandidate({ candidate: msg.candidate, sdpMLineIndex: msg.sdpMLineIndex || 0 }).catch(function () {});
       } else if (msg.type === "error") {
-        scheduleRetry(msg.error || "The laptop reported an error.");
+        scheduleRetry(msg.code === "portal_closed" ? t("sharingStopped") : (msg.error || t("laptopError")));
       } else if (msg.type === "replaced") {
         replaced = true;
         closePeer();
-        setState("waiting", "Playing on another screen", "This screen resumes when the other one closes.");
+        setState("waiting", t("elsewhere"), t("elsewhereHint"));
         btnResume.hidden = false;
         btnResume.focus();
       }
     };
-    ws.onclose = function () { scheduleRetry("The laptop closed the signaling channel."); };
+    ws.onclose = function () { scheduleRetry(t("channelClosed")); };
   }
 
   function submitPin(pin) {
@@ -424,15 +496,15 @@
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ pin: pin })
     }).then(function (r) {
-      if (r.status === 429) { throw new Error("Too many attempts. Wait 30 seconds and try again."); }
-      if (r.status === 401) { throw new Error("Incorrect PIN. Check the 4-digit code on the laptop."); }
-      if (!r.ok) { throw new Error("Pairing failed (HTTP " + r.status + ")."); }
+      if (r.status === 429) { throw new Error(t("tooMany")); }
+      if (r.status === 401) { throw new Error(t("wrongPin")); }
+      if (!r.ok) { throw new Error(t("pairFailed") + " (HTTP " + r.status + ")."); }
       return r.json();
     }).then(function () {
       hidePinGate();
       return refreshStatus().then(connect);
     }).catch(function (err) {
-      showPinGate(err.message || "Invalid PIN.");
+      showPinGate(err.message || t("wrongPin"));
     });
   }
 
@@ -448,7 +520,7 @@
     }
     refreshStatus().then(connect).catch(function (err) {
       if (err && err.message === "pairing_required") { return; }
-      scheduleRetry("Could not reach the laptop.");
+      scheduleRetry(t("unreachable"));
     });
   }
 
@@ -471,7 +543,7 @@
   function updateAudioButton() {
     var unmuted = !audioEl.muted;
     btnAudio.setAttribute("aria-pressed", String(unmuted));
-    btnAudio.textContent = unmuted ? "Mute" : "Unmute";
+    btnAudio.textContent = unmuted ? t("mute") : t("unmute");
   }
 
   function setProfile(name) {
@@ -484,7 +556,7 @@
       .then(applyStatus)
       .catch(function (err) {
         if (err && err.message === "pairing_required") { return; }
-        notifyFailure("Profile change failed", err.message + ".");
+        notifyFailure(t("profileFailed"), err.message + ".");
       });
   }
 
@@ -498,7 +570,7 @@
       .then(applyStatus)
       .catch(function (err) {
         if (err && err.message === "pairing_required") { return; }
-        notifyFailure("FPS change failed", err.message + ".");
+        notifyFailure(t("fpsFailed"), err.message + ".");
       });
   }
 
@@ -539,7 +611,7 @@
     e.preventDefault();
     var value = (pinInput.value || "").trim();
     if (!/^[0-9]{4}$/.test(value)) {
-      pinError.textContent = "Please enter the 4-digit PIN shown on the laptop.";
+      pinError.textContent = t("enterPin");
       pinInput.setAttribute("aria-invalid", "true");
       pinInput.focus();
       return;

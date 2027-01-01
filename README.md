@@ -90,7 +90,7 @@ niricast --open-control  # start the daemon and open http://127.0.0.1:3131/contr
 | Profile | Best for | Encoding & buffering |
 |---------|----------|----------------------|
 | `gaming` | Lowest latency (60 fps or 30 fps) | H.264 `constrained-baseline`, `b-frames=0`, `ref-frames=1`, `key-int-max=180`, tight `cpb-size` (`bitrate/4`), 12 Mbps @ 60 fps (8 Mbps @ 30 fps), `0 ms` receiver jitter target |
-| `cinema` | Higher detail & system audio | H.264 `constrained-baseline` (avoids Smart TV hardware DPB lag), `b-frames=0`, `ref-frames=1`, `max-qp=28`, `key-int-max=180`, 16 Mbps @ 60 fps (10 Mbps @ 30 fps), `20 ms` receiver jitter target, 48 kHz stereo Opus audio synced to `GstSystemClock` |
+| `cinema` | Higher detail & system audio | H.264 `constrained-baseline` (avoids Smart TV hardware DPB lag), `b-frames=0`, `ref-frames=1`, `key-int-max=180`, 16 Mbps @ 60 fps (10 Mbps @ 30 fps), `20 ms` receiver jitter target, 48 kHz stereo Opus audio synced to `GstSystemClock` |
 
 Switch profiles or frame rate anytime from `/control` or CLI flags (`--profile`, `--fps`, `--bitrate`), cap resolution (`Auto`, `1080p`, `720p`) from `/control`, and adjust **Bitrate (Live)** (`Auto`, `6M`, `10M`, `16M`) without interrupting playback.
 
@@ -108,6 +108,7 @@ Switch profiles or frame rate anytime from `/control` or CLI flags (`--profile`,
 | `--fps` | `60` | Target framerate (`30` for 30 Hz TVs or `60` for 60 Hz TVs) |
 | `--encoder` | `auto` | Force `vah264enc`, `nvh264enc`, or `x264enc` |
 | `--bitrate` | `0` | Override video bitrate in kbps (`0` uses the profile/FPS default) |
+| `--max-height` | `0` | Cap the video height at `720` or `1080` (`0` keeps the native resolution) |
 | `--open-control` | `false` | Open `http://127.0.0.1:3131/control` in the default browser on startup |
 | `--reset-portal` | `false` | Clear `~/.config/niricast/restore_token` and re-open the portal source picker |
 
@@ -126,7 +127,7 @@ Subcommands:
 | **Extended TV (`Virtual-1`) unavailable** | Load `vkms`: `sudo modprobe vkms` (persist with `echo vkms \| sudo tee /etc/modules-load.d/vkms.conf`). |
 | **Dynamic window/monitor switching does not change stream** | Run `niricast --reset-portal` (or click **Re-pick Portal Source** in `/control`) and select **`niri Dynamic Cast Target`**. |
 | **High latency or frame drops on TV** | Switch to `gaming` or lower **Bitrate (Live)** to `10M`/`6M` in `/control`, enable **Game Mode** on the TV, use 5 GHz Wi-Fi, or cap **Max Resolution** to `1080p`/`720p` (inspect `buf ms`, `dec ms`, and `drop` in the TV HUD). |
-| **Missing GStreamer/portal dependencies** | Run `niricast doctor` to see exact missing packages for Arch, Fedora, or Debian/Ubuntu. |
+| **Missing GStreamer/portal dependencies** | Run `niricast doctor` to see the install command for Arch, Fedora, Debian/Ubuntu, openSUSE, or Void. |
 
 ---
 
@@ -138,6 +139,7 @@ Real measurements captured on a live Niri + PipeWire + Intel VA-API session stre
 |------|--------|-------|
 | **Audio clock sync (TV Audio Only)** | `pipewiresrc` exported Niri's `1024/48000` video clock (`~1.28x` at 60 fps) → `8` `+100 ms` PTS jumps and `9` Opus `DISCONT`s in 2.5 s (choppy audio + chirps) | `provide-clock=false` on both `pipewiresrc` and `pulsesrc` (`GstSystemClock`) → **`248/248` RTP audio packets at exact `20.0 ms`, `0` mid-stream `DISCONT`s** |
 | **DMA-BUF capture** | Rigid framerate caps & compressed CCS modifiers caused PipeWire negotiation/GL upload failures | Explicit non-compressed `XR24` DMA-BUF modifiers + pre-queue `glupload → glcolorconvert → gldownload` → zero-copy VA-API encoding without pool exhaustion |
+| **VA-API rate control** | CBR with an undeclared frame rate and `max-qp` sent 23.4 Mbps on a still desktop and 21.5 Mbps while scrolling text for a 12 Mbps target (1080p60, offline encode) | VBR with the frame rate declared to the encoder and no `max-qp` → **2.5 Mbps still, 9.0 Mbps scrolling, luma PSNR above 50 dB** |
 | **Cinema & Gaming tuning** | H.264 `main` profile + 25 Mbps CBR + `ref-frames=3` + `key-int-max=30` caused Smart TV DPB reordering (~1 s lag) and twice-per-second IDR Wi-Fi bursts | `constrained-baseline` for both profiles, `ref-frames=1`, `cpb-size=bitrate/4`, `key-int-max=180` (RTCP PLI handles recovery), `playoutDelayHint` + `jitterBufferTarget`, and live bitrate scaling |
 
 ---

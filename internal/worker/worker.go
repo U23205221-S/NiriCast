@@ -27,6 +27,8 @@ const (
 	ErrorPythonMissing = "python_missing"
 	// ErrorPortalRejected means the screen share request was denied or returned no stream.
 	ErrorPortalRejected = "portal_rejected"
+	// ErrorPortalClosed means the user or the compositor stopped the screen share.
+	ErrorPortalClosed = "portal_closed"
 	// ErrorWorkerCrashed means the worker keeps exiting shortly after it starts.
 	ErrorWorkerCrashed = "worker_crashed"
 )
@@ -382,8 +384,9 @@ func (s *Supervisor) superviseLoop(ctx context.Context, firstStart chan<- error)
 		}
 
 		cmd := exec.CommandContext(ctx, python, "-u", "-c", script)
+		cmd.Env = append(os.Environ(), "NIRICAST_ENCODER="+string(s.cfg.Encoder))
 		if s.cfg.TokenFile != "" {
-			cmd.Env = append(os.Environ(), "NIRICAST_TOKEN_FILE="+s.cfg.TokenFile)
+			cmd.Env = append(cmd.Env, "NIRICAST_TOKEN_FILE="+s.cfg.TokenFile)
 		}
 		cmd.Stderr = os.Stderr
 		stdin, err := cmd.StdinPipe()
@@ -501,8 +504,13 @@ func (s *Supervisor) handleEvent(ev Event) {
 			s.startupError = ""
 		}
 	}
-	if ev.Code == ErrorPortalRejected {
+	switch ev.Code {
+	case ErrorPortalRejected:
 		s.startupError = ErrorPortalRejected
+	case ErrorPortalClosed:
+		s.startupError = ErrorPortalClosed
+		s.nodeID = 0
+		s.pwFD = 0
 	}
 	if ev.Type == "offer" && ev.SDP != "" {
 		stCfg := stream.Config{
