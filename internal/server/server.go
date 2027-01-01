@@ -763,6 +763,10 @@ func (s *Server) removePeer(peerID string, wrk *worker.Supervisor) {
 func (s *Server) handleWorkerExit() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.dropPortalLocked()
+}
+
+func (s *Server) dropPortalLocked() {
 	s.portalReady = false
 	s.nodeID = 0
 	if s.activePeer != "" {
@@ -1348,6 +1352,9 @@ func (s *Server) handleWorkerEvent(ev worker.Event) {
 			pending = append(pending, pid)
 		}
 		s.pendingOffers = make(map[string]bool)
+	}
+	if ev.Code == worker.ErrorPortalClosed {
+		s.dropPortalLocked()
 	}
 	peer := s.peers[ev.PeerID]
 	wrk := s.opts.Worker

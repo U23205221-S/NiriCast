@@ -17,7 +17,7 @@ const stubbedWorker = `
 class PortalScreenCast:
     def __init__(self, token_path):
         pass
-    def start(self, on_ready):
+    def start(self, on_ready, on_closed):
         on_ready(1, 2)
 
 class WebRTCSession:

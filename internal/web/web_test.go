@@ -177,3 +177,34 @@ func TestControlHTMLTranslatesEveryMessage(t *testing.T) {
 		t.Errorf("banner text bypasses translation: %s", m)
 	}
 }
+
+func TestViewerHTMLTranslatesEveryMessage(t *testing.T) {
+	html := string(web.ViewerHTML())
+	_, dict, _ := strings.Cut(html, "\n    en: {")
+	en, rest, _ := strings.Cut(dict, "\n    es: {")
+	es, script, ok := strings.Cut(rest, "\n  };")
+	if !ok {
+		t.Fatal("viewer dictionaries not found")
+	}
+	key := regexp.MustCompile(`(?m)^ {6}(\w+): "`)
+	defined := map[string]int{}
+	for _, block := range []string{en, es} {
+		for _, m := range key.FindAllStringSubmatch(block, -1) {
+			defined[m[1]]++
+		}
+	}
+	for k, n := range defined {
+		if n != 2 {
+			t.Errorf("%q is defined in %d of 2 languages", k, n)
+		}
+	}
+	for _, m := range regexp.MustCompile(`\bt\("(\w+)"\)|data-i18n="(\w+)"`).FindAllStringSubmatch(html, -1) {
+		if k := m[1] + m[2]; defined[k] == 0 {
+			t.Errorf("message %q has no text", k)
+		}
+	}
+	// Old Smart TV browsers only understand ES5.
+	if m := regexp.MustCompile("(?m)=>|^\\s*(const|let) |`").FindString(script); m != "" {
+		t.Errorf("viewer script is not ES5: %q", m)
+	}
+}

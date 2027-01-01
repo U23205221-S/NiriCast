@@ -101,7 +101,7 @@ class PortalScreenCast:
             None,
         )
 
-    def start(self, on_ready):
+    def start(self, on_ready, on_closed):
         session_token = f"niricast_sess_{random.randint(10000, 99999)}"
 
         def after_create(code, results):
@@ -109,6 +109,15 @@ class PortalScreenCast:
                 emit_portal_error(f"CreateSession rejected ({code})")
                 return
             self.session_handle = results.get("session_handle")
+            self.bus.signal_subscribe(
+                "org.freedesktop.portal.Desktop",
+                "org.freedesktop.portal.Session",
+                "Closed",
+                self.session_handle,
+                None,
+                Gio.DBusSignalFlags.NO_MATCH_RULE,
+                lambda *_args: on_closed(),
+            )
             self._select_sources(on_ready)
 
         self._call_request(
@@ -304,7 +313,16 @@ def main():
     def on_portal_ready(node_id, pw_fd):
         emit({"type": "portal_ready", "node_id": node_id, "pw_fd": pw_fd})
 
-    portal.start(on_portal_ready)
+    def on_portal_closed():
+        # The user or the compositor ended the capture: stop, and let them decide when to share again.
+        message = "screen sharing was stopped"
+        for peer_id, sess in list(peers.items()):
+            sess.stop()
+            del peers[peer_id]
+            emit({"type": "error", "peer_id": peer_id, "code": "portal_closed", "error": message})
+        emit({"type": "error", "code": "portal_closed", "error": message})
+
+    portal.start(on_portal_ready, on_portal_closed)
 
     def on_stdin(source, condition):
         if condition & GLib.IOCondition.HUP:

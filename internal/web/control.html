@@ -1178,6 +1178,7 @@
           portalReady: "Portal: Ready (node ",
           workerPythonMissing: "No Python with PyGObject and GStreamer WebRTC was found, so video cannot start. Install the dependencies reported by \"niricast doctor\"; NiriCast retries automatically.",
           workerPortalRejected: "Screen sharing was denied or returned no stream. Click Re-pick Portal Source to try again.",
+          workerPortalClosed: "Screen sharing was stopped from the system. Click Re-pick Portal Source to share again.",
           workerCrashed: "The video worker keeps closing. Run \"niricast doctor\" and check the terminal output; NiriCast retries automatically.",
           errDaemon: "Could not reach NiriCast. Check that it is running",
           errProfile: "Could not switch profile",
@@ -1290,6 +1291,7 @@
           portalReady: "Portal: Listo (nodo ",
           workerPythonMissing: "No se encontró un Python con PyGObject y GStreamer WebRTC, por eso el video no puede iniciar. Instala las dependencias que indica \"niricast doctor\"; NiriCast reintenta automáticamente.",
           workerPortalRejected: "Se rechazó el permiso de pantalla o no devolvió video. Haz clic en Reelegir fuente Portal para intentarlo de nuevo.",
+          workerPortalClosed: "La captura se detuvo desde el sistema. Haz clic en Reelegir fuente Portal para volver a compartir.",
           workerCrashed: "El proceso de video se cierra repetidamente. Ejecuta \"niricast doctor\" y revisa la terminal; NiriCast reintenta automáticamente.",
           errDaemon: "No se pudo conectar con NiriCast. Comprueba que esté en ejecución",
           errProfile: "No se pudo cambiar el perfil",
@@ -1381,6 +1383,7 @@
       const WORKER_ERRORS = {
         python_missing: "workerPythonMissing",
         portal_rejected: "workerPortalRejected",
+        portal_closed: "workerPortalClosed",
         worker_crashed: "workerCrashed"
       };
 
